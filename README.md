@@ -6,6 +6,17 @@ Your Chrome bookmarks as a board on the new tab page. Spaces down the side, stac
 
 ![A Stackboard board in Catppuccin Mocha over a dusk wallpaper: a Work space with Daily, Design, Dashboards and Docs stacks](docs/mocha.png)
 
+## Leaving Arc?
+
+Arc stops working on December 22. Stackboard reads Arc's sidebar file (`StorableSidebar.json`) or its `Arc Data Export.md` on your computer and rebuilds your spaces, pinned tabs and Favorites as a board in Chrome, Edge or Brave.
+
+Rather not install anything? The [free Arc converter](https://getstackboard.com/tools/arc-bookmarks-export) turns the same files into a bookmarks file that Chrome, Edge, Firefox and Safari can import. It runs in your browser and the file never leaves your computer.
+
+Copy the sidebar file somewhere safe before you uninstall Arc, because uninstalling Arc on Windows removes it:
+
+- Mac: `~/Library/Application Support/Arc/StorableSidebar.json`
+- Windows: `%LOCALAPPDATA%\Packages\TheBrowserCompany.Arc_*\LocalCache\Local\Arc\StorableSidebar.json`
+
 ## What it does
 
 - **Themes:** Catppuccin (Latte and Mocha), Gruvbox (light and dark), Nord, Tokyo Night (Night and Day), Rosé Pine (main and Dawn), Dracula, and the cream default with a dark version, all in their official colors, plus a true black for OLED screens. Light, dark or follow your system, plus gradients or your own wallpaper with dim and blur. Compact density for big boards, and keys 1 to 9 switch spaces.
@@ -23,7 +34,7 @@ Your Chrome bookmarks as a board on the new tab page. Spaces down the side, stac
 - **Share a stack as a link:** the links travel inside the link itself, after the #, which browsers never send to a server.
 - **Go links:** type `go`, a space and part of a link's name in the address bar to open it.
 - **Teams:** IT can add company spaces and an announcement line through Chrome policy. They show read-only next to your own spaces.
-- **Stackboard Pro (optional, $4.99 a year, with a 14-day trial in Settings):** to-do lists, auto-archive for idle tabs, daily snapshots of your board, more looks, clean-up (duplicates, links you never open, sites that no longer load), due dates and repeats with a Today list, and AI tidy with a paid key.
+- **Stackboard Pro (optional: $2.99 a year until December 31, then $9.99, with a 14-day free trial):** to-do lists, auto-archive for idle tabs, daily snapshots of your board, more looks, clean-up (duplicates, links you never open, sites that no longer load), due dates and repeats with a Today list, and AI tidy with a paid key.
 - **Nothing fails silently:** if a bookmark write fails, a message says what went wrong.
 
 ## Where your data lives
@@ -34,7 +45,7 @@ Coming from another tool? See [Stackboard as a OneTab alternative](https://getst
 
 To-do items are the one exception: they live in Chrome's extension sync storage, so they sync through Chrome with your extension settings, and uninstalling Stackboard deletes them. Each list keeps one bookmark in its stack folder so every device knows which list goes where.
 
-No account and no analytics, and the free extension contacts no server. A few preferences (last space opened, your theme, whether you've answered the one-time rating ask) stay in local storage on your device, and a wallpaper you pick stays in the browser's local database on that device.
+No account and no analytics. The free extension contacts no server unless you start something that needs one: Search the web goes to your default search engine, and the one free AI tidy sends that space's link titles and addresses to getstackboard.com when you press Tidy. A few preferences (last space opened, your theme, whether you've answered the one-time rating ask) stay in local storage on your device, and a wallpaper you pick stays in the browser's local database on that device.
 
 Pro goes online only for its own features: it checks your license key with Polar, the payment provider, every few days; AI tidy sends one space's link titles and addresses to getstackboard.com, which asks Anthropic's API to sort them, only when you press Tidy; and clean-up's link check asks each site whether it still loads. The [privacy policy](https://getstackboard.com/privacy) has the details.
 
