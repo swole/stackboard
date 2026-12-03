@@ -4351,16 +4351,20 @@ try {
       local: await chrome.storage.local.get(['proCheckout', 'proLicense', 'whatsNew080', 'whatsNew090']),
       ls: Object.fromEntries(ls.map((k) => [k, localStorage.getItem(k)])),
     }), LS)
-    // A quiet free board that has settled in (ten new tabs over five days), nothing else due in the
-    // corner, and the note never shown; `early` makes it an early user's.
+    // A quiet free board that has settled in (ten new tabs since 10 Nov), nothing else due in the
+    // corner, and the note never shown; `early` makes it an early user's. The first new tab is dated
+    // on the pages' clock, which reads December 2026 whatever day the suite runs: counted back from the
+    // real clock, it came too late for those dates from about 6 Dec 2026 on. It stays after Pro's
+    // launch (PRO_CUTOFF, 3 Nov), or the board would count as an early user's. `opens` and
+    // `firstSeen` make it a newer board (0.9.12: the note waits a week and for the 10th new tab).
     const setup = (s) => control.evaluate(async (s) => {
       // The license first, so no open page tries to free a computer for a key that never was.
       await chrome.storage.local.remove(['proLicense', 'proCheckout', 'whatsNew080', 'whatsNew090'])
       await chrome.storage.sync.remove(['proTrial', 'proKey', 'proSub', 'proEarly', 'proEarlyTodo'])
       for (const k of ['stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090']) localStorage.setItem(k, '-1')
       localStorage.setItem('stackable:rating', 'dismissed')
-      localStorage.setItem('stackable:opens', '10')
-      localStorage.setItem('stackable:firstSeen', String(Date.now() - 5 * 86400000))
+      localStorage.setItem('stackable:opens', String(s.opens ?? 10))
+      localStorage.setItem('stackable:firstSeen', String(s.firstSeen ?? Date.parse('2026-11-10T12:00:00+08:00')))
       localStorage.removeItem('stackable:managedOverride')
       localStorage.removeItem('stackable:foundingNote')
       if (s.early) await chrome.storage.sync.set({ proEarly: { from: 'e2e', at: Date.now() } })
@@ -4430,6 +4434,18 @@ try {
     const said = await n5.evaluate(() => document.body.innerText)
     await n5.close()
     check('founding note: never for an early user', quiet && !said.includes('ends on 31 Dec'), said.replace(/\s+/g, ' ').slice(0, 120))
+
+    // 5. (0.9.12) A new install's first week stays quiet: on day 2, at its 5th new tab, no note; on
+    // day 8, at its 12th, the note.
+    await setup({ opens: 4, firstSeen: sgt('2026-12-08T12:00:00') })
+    const q1 = await openAt(sgt('2026-12-10T12:00:00'))
+    const quietWeek = await none(q1)
+    await q1.close()
+    await setup({ opens: 11, firstSeen: sgt('2026-12-02T12:00:00') })
+    const q2 = await openAt(sgt('2026-12-10T12:00:00'))
+    const c5 = (await shown(q2)) ? await note(q2) : null
+    await q2.close()
+    check('founding note: nothing on day 2 at the 5th new tab, the note on day 8 at the 12th (0.9.12)', quietWeek && c5?.window === 'december', JSON.stringify({ quietWeek, c5 }))
 
     await control.evaluate(async (w) => {
       // The license first, as above.
@@ -7222,17 +7238,20 @@ try {
       for (let i = 0; i < 160; i++) await chrome.bookmarks.create({ parentId: stack.id, title: `Wrapped link ${i}`, url: `https://www.wrapped-test.example/${i}` })
       return space.id
     })
-    // A quiet board that has settled in, nothing else due in the corner. `note`: the December note's
-    // marker (it has shown in both windows unless said otherwise); `seen`: the card's marker starts
-    // having seen that note on 1 Dec (a card that first finds the note's marker set counts that day as
-    // the note's own, to be safe); `lock`: a company policy lock.
+    // A quiet board that has settled in (ten new tabs since 4 Nov), nothing else due in the corner.
+    // The first new tab is dated on the pages' clock (December 2026) and after Pro's launch, as in the
+    // December note's block, and 30 days before the first page that wants the card (5 Dec, 10:00;
+    // 0.9.12). `note`: the December note's marker (it has shown in both windows unless said
+    // otherwise); `seen`: the card's marker starts having seen that note on 1 Dec (a card that first
+    // finds the note's marker set counts that day as the note's own, to be safe); `lock`: a company
+    // policy lock; `firstSeen`: another day for this computer's first new tab.
     const setup = (s = {}) => control.evaluate(async (s, lk, sk) => {
       await chrome.storage.local.remove(lk)
       await chrome.storage.sync.remove(sk)
       for (const k of ['stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090', 'stackable:whatsNew097']) localStorage.setItem(k, '-1')
       localStorage.setItem('stackable:rating', 'dismissed')
       localStorage.setItem('stackable:opens', '10')
-      localStorage.setItem('stackable:firstSeen', String(Date.now() - 5 * 86400000))
+      localStorage.setItem('stackable:firstSeen', String(s.firstSeen ?? new Date(2026, 10, 4, 12).getTime()))
       localStorage.removeItem('stackable:wrapped2026')
       if (s.seen) localStorage.setItem('stackable:wrapped2026', JSON.stringify({ shown: 0, noteSeen: 'last-days', noteDay: '2026-12-01' }))
       localStorage.removeItem('stackable:managedOverride')
@@ -7287,8 +7306,9 @@ try {
       const p = await openAt(local(2026, 12, 2))
       check(`wrapped: in ${thisYear} the board's links are from ${thisYear}, so Settings offers no 2026 picture`, (await openSettings(p)) === null)
     } else {
-      // 1. Settings: from 1 Dec, not before. No corner card before 4 Dec.
-      await setup()
+      // 1. Settings: from 1 Dec, not before. No corner card before 4 Dec (on a board 30 days old by
+      // noon on 3 Dec and still after Pro's launch, so only the date keeps the card away).
+      await setup({ firstSeen: local(2026, 11, 3, 6) })
       const p0 = await openAt(local(2026, 11, 30))
       const row0 = await openSettings(p0)
       check('wrapped: no Settings row before 1 Dec', row0 === null, JSON.stringify(row0))
@@ -7421,6 +7441,17 @@ try {
         note1 && quietF1 && quietF2 && noNote2 && m6?.noteSeen === 'december' && m6.noteDay === '2026-12-05' && m6.shown === 0 && next,
         JSON.stringify({ note1, quietF1, quietF2, noNote2, m6, next }),
       )
+
+      // 7. (0.9.12) Not before this computer's board is 30 days old: none at 29 days, the card at 31.
+      await setup({ seen: true, firstSeen: local(2026, 11, 10) })
+      const a1 = await openAt(local(2026, 12, 9))
+      const young = await none(a1)
+      await a1.close()
+      const a2 = await openAt(local(2026, 12, 11))
+      const settled = await shown(a2)
+      await a2.close()
+      const m7 = await marker()
+      check("wrapped card: not before this computer's board is 30 days old (0.9.12)", young && settled && m7?.shown === 1 && m7.day === '2026-12-11', JSON.stringify({ young, settled, m7 }))
       check('wrapped: no page in this block asked the network for anything', pages.every((p) => p.outside.length === 0), pages.flatMap((p) => p.outside).slice(0, 3).join(', '))
     }
 

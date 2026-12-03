@@ -2826,7 +2826,7 @@ import { FREE_TIDY_NOTE, TIDY_LABEL, tidyAccess } from '../src/lib/tidyPlan'
 }
 
 // ---------- 0.9.5: the December founding-price note ----------
-import { FOUNDING_LAST_DAYS_FROM, FOUNDING_NOTE, FOUNDING_NOTE_DELAY_MS, FOUNDING_NOTE_FROM, foundingNote, foundingWindow } from '../src/lib/nudgePlan'
+import { FOUNDING_LAST_DAYS_FROM, FOUNDING_NOTE, FOUNDING_NOTE_DELAY_MS, FOUNDING_NOTE_FROM, FOUNDING_NOTE_OPENS, FOUNDING_NOTE_WAIT_MS, foundingNote, foundingNoteSettled, foundingWindow } from '../src/lib/nudgePlan'
 {
   const DAY = 86_400_000
   const HOUR = 3_600_000
@@ -2872,12 +2872,29 @@ import { FOUNDING_LAST_DAYS_FROM, FOUNDING_NOTE, FOUNDING_NOTE_DELAY_MS, FOUNDIN
   ], [null, null, null, null, null])
   eq('founding note: never under the company pro lock', [foundingNote({ ...base, lockPro: true }), foundingNote({ ...base, lockPro: true, now: last }), foundingNote({ ...base, lockPro: false })], [null, null, 'december'])
   eq('founding note: not on the welcome screen, or while a checkout from this computer is pending', [foundingNote({ ...base, welcoming: true }), foundingNote({ ...base, checkoutPending: true })], [null, null])
-  eq("founding note: a new install settles in first, as for the reverse-trial card: the third new tab and 20 hours", [
-    foundingNote({ ...base, opens: REVERSE_CARD_OPENS - 1 }),
+  eq('founding note (0.9.12): it waits for the 10th new tab and a week since the first, on this computer', [
+    foundingNote({ ...base, opens: FOUNDING_NOTE_OPENS - 1 }),
+    foundingNote({ ...base, opens: FOUNDING_NOTE_OPENS }),
+    foundingNote({ ...base, firstSeen: base.now - FOUNDING_NOTE_WAIT_MS + 1 }),
+    foundingNote({ ...base, firstSeen: base.now - FOUNDING_NOTE_WAIT_MS }),
+    [FOUNDING_NOTE_OPENS, FOUNDING_NOTE_WAIT_MS],
+  ], [null, 'december', null, 'december', [10, 7 * DAY]])
+  eq('founding note (0.9.12): the 3 tabs and 20 hours of the reverse-trial card are no longer enough', [
+    foundingNote({ ...base, opens: REVERSE_CARD_OPENS, firstSeen: base.now - REVERSE_CARD_WAIT_MS }),
     foundingNote({ ...base, opens: REVERSE_CARD_OPENS }),
-    foundingNote({ ...base, firstSeen: base.now - 19 * HOUR }),
-    foundingNote({ ...base, firstSeen: base.now - REVERSE_CARD_WAIT_MS }),
-  ], [null, 'december', null, 'december'])
+    foundingNote({ ...base, firstSeen: base.now - 20 * HOUR }),
+  ], [null, null, null])
+  eq('founding note (0.9.12): day 2 with 5 new tabs gets nothing, day 8 with 12 gets the note', [
+    foundingNote({ ...base, opens: 5, firstSeen: base.now - 2 * DAY }),
+    foundingNote({ ...base, opens: 12, firstSeen: base.now - 8 * DAY }),
+    foundingNote({ ...base, opens: 12, firstSeen: base.now - 2 * DAY }),
+    foundingNote({ ...base, opens: 5, firstSeen: base.now - 8 * DAY }),
+  ], [null, 'december', null, null])
+  eq('founding note (0.9.12): the wait on its own, as the card about the year asks it', [
+    foundingNoteSettled({ opens: 10, firstSeen: base.now - 7 * DAY, now: base.now }),
+    foundingNoteSettled({ opens: 9, firstSeen: base.now - 60 * DAY, now: base.now }),
+    foundingNoteSettled({ opens: 400, firstSeen: base.now - 6 * DAY, now: base.now }),
+  ], [true, false, false])
   eq('founding note: the words', [FOUNDING_NOTE.title, FOUNDING_NOTE.line, FOUNDING_NOTE.button], [
     '$2.99 a year ends on 31 Dec',
     'After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.',
@@ -3544,6 +3561,7 @@ import { WHATS_NEW_097, whatsNew097 } from '../src/lib/whatsNewPlan'
 // ---------- 0.9.10: Your 2026 in Stackboard (wrappedPlan.ts) ----------
 import {
   NO_MARKER,
+  WRAPPED_CARD_MIN_AGE_MS,
   WRAPPED_CARD_SHOWS,
   WRAPPED_COPY,
   WRAPPED_MIN_SAVED,
@@ -3746,7 +3764,32 @@ import type { Bookmark as WLink, Space as WSpace, Stack as WStack } from '../src
     due({ marker: { ...NO_MARKER, shown: 1, day: '2026-12-10' } }),
     due({ marker: { ...NO_MARKER, shown: 1, day: '2026-12-09' } }),
   ], [false, false, false, true])
-  eq('wrapped card: waits for a new install to settle in', [due({ opens: 2 }), due({ firstSeen: base.now - 19 * 3600000 }), due({ firstSeen: base.now - 21 * 3600000 })], [false, false, true])
+  const DAY = 86_400_000
+  eq("wrapped card (0.9.12): waits for this computer's board to be 30 days old, and for the third new tab", [
+    due({ firstSeen: base.now - 29 * DAY }),
+    due({ firstSeen: base.now - 31 * DAY }),
+    due({ firstSeen: base.now - WRAPPED_CARD_MIN_AGE_MS + 1 }),
+    due({ firstSeen: base.now - WRAPPED_CARD_MIN_AGE_MS }),
+    due({ firstSeen: base.now - 21 * 3600000 }),
+    due({ opens: 2 }),
+    WRAPPED_CARD_MIN_AGE_MS,
+  ], [false, true, false, true, false, false, 30 * DAY])
+  // A quiet first week (0.9.12): neither the December note nor the card on day 2 with 5 new tabs; the
+  // note on day 8 with 12, the card not until the board is 30 days old.
+  const note = (o: { opens: number; firstSeen: number; now?: number }) =>
+    foundingNote({ state: { kind: 'free', trialUsed: false }, early: false, now: base.now, shown: null, welcoming: false, checkoutPending: false, ...o })
+  const day2 = { opens: 5, firstSeen: base.now - 2 * DAY }
+  const day8 = { opens: 12, firstSeen: base.now - 8 * DAY }
+  eq('quiet first week: day 2 with 5 new tabs gets neither card, day 8 with 12 gets the December note only', [
+    note(day2), due({ ...day2, noteApplies: true }), due({ ...day2, noteApplies: false }),
+    note(day8), due({ ...day8, noteApplies: true }), due({ ...day8, noteApplies: false }),
+  ], [null, false, false, 'december', false, false])
+  eq('wrapped card (0.9.12): a 31-day-old board gets it, a 29-day-old one does not', [
+    due({ opens: 12, firstSeen: base.now - 31 * DAY }),
+    due({ opens: 12, firstSeen: base.now - 29 * DAY }),
+    due({ opens: 40, firstSeen: base.now - 31 * DAY, noteApplies: true, noteShown: 'december', marker: { ...NO_MARKER, noteSeen: 'december', noteDay: '2026-12-02' } }),
+    due({ opens: 40, firstSeen: base.now - 29 * DAY, noteApplies: true, noteShown: 'december', marker: { ...NO_MARKER, noteSeen: 'december', noteDay: '2026-12-02' } }),
+  ], [true, false, true, false])
   eq('wrapped card: never on a day the December note shows, and waits while it is still to come', [
     due({ noteApplies: true, noteShown: null }),
     due({ noteApplies: true, noteShown: 'december', marker: { ...NO_MARKER, noteSeen: 'december', noteDay: '2026-12-10' } }),
@@ -3756,6 +3799,17 @@ import type { Bookmark as WLink, Space as WSpace, Stack as WStack } from '../src
     due({ noteApplies: false, noteShown: null }),
     due({ now: at(2027, 1, 2), noteApplies: true, noteShown: null }),
   ], [false, false, true, false, true, true, true])
+  // 0.9.12: the card waits for the note only where the note can show (foundingNoteSettled, the same
+  // test foundingNote makes). On a board 30 days old with fewer than 10 new tabs the note can't show
+  // yet, and the card goes first; it never waits on a note that isn't due.
+  eq('wrapped card (0.9.12): it waits for a December note that can show, and goes first before the 10th new tab', [
+    due({ noteApplies: true, noteShown: null, opens: FOUNDING_NOTE_OPENS - 1 }),
+    due({ noteApplies: true, noteShown: null, opens: FOUNDING_NOTE_OPENS }),
+    due({ now: at(2026, 12, 29), noteApplies: true, noteShown: null, opens: 3 }),
+    due({ now: at(2026, 12, 29), noteApplies: true, noteShown: null, opens: 30 }),
+  ], [true, false, true, false])
+  const grid = [3, 9, 10, 11, 40].flatMap((opens) => [30, 31, 45, 90].map((days) => ({ opens, firstSeen: base.now - days * DAY })))
+  eq('wrapped card (0.9.12): on a board old enough for it, it waits exactly where the December note would show', grid.filter((o) => due({ ...o, noteApplies: true, noteShown: null }) !== (note(o) === null)), [])
 
   eq('wrapped marker: the December note seen in a new window marks today, the same window changes nothing', [
     noteFoundingDay(NO_MARKER, null, '2026-12-01') === NO_MARKER,

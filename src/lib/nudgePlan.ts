@@ -24,7 +24,9 @@ import { joinList } from './statsPlan'
 //   card and from Settings during any trial (trialSwitches), and the recap names what stops when
 //   the trial ends (trialStopsLine).
 // - The December note (0.9.5) says the $2.99 founding price ends on 31 Dec, to free and trial users
-//   who aren't early users: once from 1 Dec and once in the last four days (foundingNote).
+//   who aren't early users: once from 1 Dec and once in the last four days, and since 0.9.12 only
+//   once this computer has had Stackboard a week and opened 10 new tabs (foundingNote,
+//   foundingNoteSettled).
 // - School mode: none of them ever shows while the company's pro lock is on (`lockPro`).
 
 const HOUR = 60 * 60 * 1000
@@ -294,8 +296,10 @@ export const WHY_PRICE_OFFER = {
 // 10 Nov 2026: $2.99 a year is the founding price for new buyers until 31 Dec 2026, 23:59
 // Singapore time (FOUNDING_ENDS), and $9.99 after. A free or trial user who isn't an early user (they
 // keep $2.99 whenever they buy, so never see it) gets one corner card from 1 Dec and one more in the
-// last four days, on one new tab each, answered or not. Not on the welcome screen, not before a new
-// install has settled in (the reverse-trial card's wait, so that card comes first), not while a
+// last four days, on one new tab each, answered or not. Not on the welcome screen, not before this
+// computer has had Stackboard a week and opened 10 new tabs (0.9.12: until then it took the
+// reverse-trial card's 3 tabs and 20 hours, so a December install met a price note in its first day
+// or two; the first week now stays quiet, and the reverse-trial card still comes first), not while a
 // checkout this computer opened is pending, and never under the company's pro lock. The card is
 // components/FoundingNote.tsx; which windows it has shown in is kept on this computer.
 
@@ -305,6 +309,19 @@ export const FOUNDING_NOTE_FROM = Date.parse('2026-11-30T16:00:00Z')
 export const FOUNDING_LAST_DAYS_FROM = Date.parse('2026-12-27T16:00:00Z')
 /** It decides this long after the board and Pro are ready: after "what stopped you?", so it goes last. */
 export const FOUNDING_NOTE_DELAY_MS = 2500
+/** The note waits for this many new tabs on this computer, the one it shows on included (0.9.12)... */
+export const FOUNDING_NOTE_OPENS = 10
+/** ...and for a week since this computer's first new tab. */
+export const FOUNDING_NOTE_WAIT_MS = 7 * DAY
+
+/**
+ * This computer has had the note's wait: the 10th new tab, and a week since the first. foundingNote
+ * asks it, and so does the card about the year (wrappedCardDue in wrappedPlan.ts), which waits for
+ * the note only where the note can show.
+ */
+export function foundingNoteSettled(p: { opens: number; firstSeen: number; now: number }): boolean {
+  return p.opens >= FOUNDING_NOTE_OPENS && p.now - p.firstSeen >= FOUNDING_NOTE_WAIT_MS
+}
 
 export type FoundingWindow = 'december' | 'last-days'
 
@@ -333,7 +350,7 @@ export function foundingNote(p: {
 }): FoundingWindow | null {
   if (p.early || p.lockPro || p.welcoming || p.checkoutPending) return null
   if (p.state.kind !== 'free' && p.state.kind !== 'trial') return null
-  if (p.opens < REVERSE_CARD_OPENS || p.now - p.firstSeen < REVERSE_CARD_WAIT_MS) return null
+  if (!foundingNoteSettled(p)) return null
   const w = foundingWindow(p.now)
   return w && p.shown !== w && p.shown !== 'last-days' ? w : null
 }
@@ -354,7 +371,8 @@ export const FOUNDING_NOTE = {
  * last; the moment line waits for a stash or a bankruptcy. The tidy coach mark (0.9.6) sits on the
  * Tidy button rather than in the corner, but takes its turn the same way after an import: it waits
  * for the holder to let go, and the cards wait for it. "Your 2026 in Stackboard" (0.9.10) decides
- * after the December note (WRAPPED_CARD_DELAY_MS in wrappedPlan.ts) and never on a day that note shows.
+ * after the December note (WRAPPED_CARD_DELAY_MS in wrappedPlan.ts) and keeps off a day that note
+ * has shown (wrappedCardDue).
  */
 export type CornerCard = 'whatsNew' | 'trialEnd' | 'reverseTrial' | 'whyNot' | 'founding' | 'moment' | 'tidyCoach' | 'wrapped'
 

@@ -1,5 +1,5 @@
 import { allLinks } from './folderPlan'
-import { foundingWindow, type FoundingWindow } from './nudgePlan'
+import { foundingNoteSettled, foundingWindow, type FoundingWindow } from './nudgePlan'
 import type { TodoItem } from './todoPlan'
 import type { Space } from './types'
 
@@ -22,9 +22,14 @@ export const WRAPPED_MIN_SAVED = 5
 export const WRAPPED_CARD_SHOWS = 2
 /** It decides this long after the board and Pro are ready: after the December note (2.5 s), so that goes first. */
 export const WRAPPED_CARD_DELAY_MS = 3000
-/** The card waits for a new install to settle in, as the December note does (nudgePlan.ts). */
+/** The card waits for this many new tabs on this computer, the one it shows on included... */
 export const WRAPPED_CARD_OPENS = 3
-export const WRAPPED_CARD_WAIT_MS = 20 * 60 * 60 * 1000
+/**
+ * ...and for this computer's board to be 30 days old (0.9.12; it was 20 hours). A fresh install's
+ * links are copies made on install day, so its year would be all December and the card would read
+ * oddly. The Settings row keeps no such wait: it's there for everyone from 1 Dec (wrappedSeason).
+ */
+export const WRAPPED_CARD_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000
 export const WRAPPED_URL = 'getstackboard.com/wrapped'
 export const WRAPPED_TAGLINE = 'Stackboard, a free new tab for Chrome'
 
@@ -340,10 +345,12 @@ export function cardFinished(m: WrappedMarker): boolean {
 
 /**
  * Whether this new tab shows the corner card. From 4 Dec, on two new tabs at most and never twice in
- * a day; never under any company lock, never before a new install has settled in, and never on a
- * day the December note (the founding price, nudgePlan.ts) shows: while that note is still to come
- * in its window the card waits for it, and it keeps off the day the note showed. `marker` has been
- * through noteFoundingDay.
+ * a day; never under any company lock, never before this computer's board is 30 days old
+ * (WRAPPED_CARD_MIN_AGE_MS), and never on a day the December note (the founding price, nudgePlan.ts)
+ * has shown: while that note is still to come in its window and can show here (foundingNoteSettled,
+ * the 10th new tab and a week), the card waits for it, and it keeps off the day the note showed. A
+ * note that can't show here yet holds nothing back, so on a board with fewer than 10 new tabs the
+ * card can come first. `marker` has been through noteFoundingDay.
  */
 export function wrappedCardDue(p: {
   now: number
@@ -366,9 +373,11 @@ export function wrappedCardDue(p: {
   if (cardFinished(p.marker)) return false
   const today = localDay(p.now)
   if (p.marker.day === today || p.marker.noteDay === today) return false
-  if (p.opens < WRAPPED_CARD_OPENS || p.now - p.firstSeen < WRAPPED_CARD_WAIT_MS) return false
-  // The December note still to come in this window (the same test foundingNote makes).
+  if (p.opens < WRAPPED_CARD_OPENS || p.now - p.firstSeen < WRAPPED_CARD_MIN_AGE_MS) return false
+  // The December note still to come in this window, on a board where it can show (the same tests
+  // foundingNote makes): wait for it. One that can't show yet (before the 10th new tab here) leaves
+  // the card free to go first.
   const w = foundingWindow(p.now)
-  if (p.noteApplies && w && p.noteShown !== w && p.noteShown !== 'last-days') return false
+  if (p.noteApplies && w && p.noteShown !== w && p.noteShown !== 'last-days' && foundingNoteSettled(p)) return false
   return true
 }
