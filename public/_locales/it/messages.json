@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "La nuova scheda come bacheca di segnalibri: accesso rapido, spazi e ricerca, salvati nei segnalibri di Chrome. Senza account.",
+    "message": "Nuova scheda come bacheca di segnalibri: accesso rapido, spazi e ricerca, nei segnalibri di Chrome. Importa da Arc. Senza account.",
     "description": "Store summary, 132 characters at most"
   }
 }

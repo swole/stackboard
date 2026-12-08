@@ -5,6 +5,7 @@ import './styles/index.css'
 import { useStackableStore } from './store/useStackableStore'
 import { initAppearance } from './store/useAppearance'
 import { initPro } from './lib/pro'
+import { initReferral } from './lib/referral'
 import { initArchive } from './lib/autoArchive'
 import { initToday } from './lib/today'
 import { initSchedule } from './lib/spaceSchedule'
@@ -21,6 +22,8 @@ initAppearance()
 
 // Stackboard Pro (0.7.0): license, trial and the early-user mark, checked with Polar when due.
 initPro()
+// Give Pro, get Pro: the friend's days, paid time, and the link's progress (lib/referral.ts).
+initReferral()
 void initArchive()
 
 // Due dates (0.8.0): the day moves on at local midnight in a tab left open.

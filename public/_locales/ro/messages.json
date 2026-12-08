@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Fila nouă ca un panou de marcaje: apelare rapidă, spații și căutare, salvate ca marcaje Chrome. Sincronizare, fără cont.",
+    "message": "Fila nouă ca un panou de marcaje: apelare rapidă, spații și căutare, salvate ca marcaje Chrome. Import din Arc, fără cont.",
     "description": "Store summary, 132 characters at most"
   }
 }

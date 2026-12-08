@@ -8,6 +8,8 @@ import { visit } from '../lib/onboarding'
 import { prefs } from '../lib/prefs'
 import { usePro } from '../lib/pro'
 import { checkoutPending } from '../lib/proPlan'
+import { useReferral } from '../lib/referral'
+import { giftWaiting } from '../lib/refPlan'
 import { CornerCard, PRIMARY, openProSettings } from './CornerCard'
 import { TrialSwitchButton, useTrialSwitches } from './TrialSwitches'
 
@@ -17,7 +19,8 @@ import { TrialSwitchButton, useTrialSwitches } from './TrialSwitches'
  * nudgePlan.ts). Decided once per tab, a beat after the board loads, so the cards that decide on load
  * go first; it waits while the rating ask is on screen. On two new tabs at most, retired when answered.
  * 0.9.4: beside See what's in Pro, one tap turns on auto-archive or the Today strip, for whichever is
- * still off (TrialSwitches.tsx).
+ * still off (TrialSwitches.tsx). Give Pro, get Pro: while a friend's 6 months wait for their third day
+ * (refPlan giftWaiting), the gift card speaks for the trial and this one stays away.
  */
 export function ReverseTrialCard({ welcoming }: { welcoming: boolean }) {
   const loaded = useStackableStore((s) => !!s.tree)
@@ -30,17 +33,20 @@ export function ReverseTrialCard({ welcoming }: { welcoming: boolean }) {
   const decided = useRef(false)
   // 0.9.6: the company policy has answered (corner.ts); the card doesn't decide before that.
   const settled = useCorner((s) => s.locks !== null)
+  const refReady = useReferral((s) => s.ready)
   // Read when the card decides: the welcome screen stays up while it fills the board.
   const welcome = useRef(welcoming)
   welcome.current = welcoming
 
   useEffect(() => {
-    if (decided.current || !loaded || !ready || !settled || !IS_EXTENSION) return
+    if (decided.current || !loaded || !ready || !settled || !refReady || !IS_EXTENSION) return
     const id = setTimeout(() => {
       decided.current = true
       const { state, trialAuto, trialStartedAt, checkoutAt } = usePro.getState()
       const corner = useCorner.getState()
       const now = Date.now()
+      const ref = useReferral.getState()
+      if (giftWaiting({ friend: ref.friend, days: ref.days, now }) !== null) return
       const due = showReverseCard({
         state,
         trialAuto,
@@ -60,7 +66,7 @@ export function ReverseTrialCard({ welcoming }: { welcoming: boolean }) {
       setCard({ title: reverseCardTitle(trialStartedAt), line: reverseCardLine(/Mac|iPhone|iPad/.test(navigator.platform)) })
     }, REVERSE_CARD_DELAY_MS)
     return () => clearTimeout(id)
-  }, [loaded, ready, settled])
+  }, [loaded, ready, settled, refReady])
 
   if (!card || welcoming || ratingOpen) return null
 

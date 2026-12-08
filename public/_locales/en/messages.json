@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Visual bookmarks on your new tab: speed dial, spaces and search. Save all tabs in one click, as plain Chrome bookmarks. No account.",
+    "message": "Visual bookmarks on your new tab: speed dial, spaces and search. Save all tabs in one click. Imports from Arc. No account.",
     "description": "Store summary, 132 characters at most"
   }
 }

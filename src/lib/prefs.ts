@@ -27,6 +27,8 @@ const FOUNDING_NOTE = 'stackable:foundingNote'
 const TIDY_COACH = 'stackable:tidyCoach'
 const TIDY_WIN = 'stackable:tidyWin'
 const WRAPPED_2026 = 'stackable:wrapped2026'
+const CORNER_DAY = 'stackable:cornerDay'
+const REF_ASK = 'stackable:refAsk'
 
 function read(key: string): string | null {
   try {
@@ -134,6 +136,15 @@ export const prefs = {
   /** "Your 2026 in Stackboard" (0.9.10): the card's marker as stored, JSON (wrappedPlan.ts parses it). */
   wrapped2026: (): string | null => read(WRAPPED_2026),
   setWrapped2026: (json: string) => write(WRAPPED_2026, json),
+  /**
+   * What took the bottom-right corner (and whether the rating ask showed) on this computer today,
+   * as "2026-12-06 whatsNew,rating" (Give Pro, get Pro: its ask keeps off such a day; refPlan.ts).
+   */
+  cornerDay: (): string | null => read(CORNER_DAY),
+  setCornerDay: (record: string) => write(CORNER_DAY, record),
+  /** The Give Pro, get Pro ask's marker as stored, JSON (refPlan readAskMarker). */
+  refAsk: (): string | null => read(REF_ASK),
+  setRefAsk: (marker: { shows: number; at: number }) => write(REF_ASK, JSON.stringify(marker)),
   /** How many new tabs have shown the "Keep it" hint, including this one. */
   bumpKeepHint: (): number => {
     const n = (Number(read(KEEP_HINT_SHOWN)) || 0) + 1

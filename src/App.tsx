@@ -44,6 +44,7 @@ import { ReverseTrialCard } from './components/ReverseTrialCard'
 import { WhyNotCard } from './components/WhyNotCard'
 import { FoundingNote } from './components/FoundingNote'
 import { WrappedCard } from './components/WrappedCard'
+import { RefAskCard, RefGiftCard, RefWinCard } from './components/ReferralCards'
 import { MomentLine } from './components/MomentLine'
 import { useCorner } from './lib/corner'
 import { CommandBar } from './components/CommandBar'
@@ -412,6 +413,9 @@ export default function App() {
         <WhyNotCard welcoming={welcoming} />
         <FoundingNote welcoming={welcoming} />
         <WrappedCard welcoming={welcoming} />
+        <RefGiftCard welcoming={welcoming} />
+        <RefWinCard welcoming={welcoming} />
+        <RefAskCard welcoming={welcoming} />
         <MomentLine />
         <CommandBar />
         <ShareAddCard />

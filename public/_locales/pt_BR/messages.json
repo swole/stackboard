@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Sua nova guia como um quadro de favoritos: discagem rápida, espaços e busca, salvos nos favoritos do Chrome. Sincroniza, sem conta.",
+    "message": "Sua nova guia como um quadro de favoritos: discagem rápida, espaços e busca, nos favoritos do Chrome. Importa do Arc, sem conta.",
     "description": "Store summary, 132 characters at most"
   }
 }

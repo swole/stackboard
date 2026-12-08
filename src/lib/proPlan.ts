@@ -99,6 +99,8 @@ export interface License {
 
 export type ProState =
   | { kind: 'pro' }
+  /** Give Pro, get Pro (refPlan.ts): months from friends, until `until`. */
+  | { kind: 'ref'; until: number }
   | { kind: 'trial'; daysLeft: number }
   | { kind: 'paused'; reason: PauseReason }
   | { kind: 'free'; trialUsed: boolean }
@@ -110,11 +112,11 @@ export function trialDaysLeft(startedAt: number | null, now: number): number {
 }
 
 /**
- * A good key wins, then a running trial, then a key that needs attention, then free. School mode
- * (`lockPro`, the company's pro lock): a trial doesn't count on this computer, so only a paid key
- * turns Pro on.
+ * A good key wins, then Pro from friends (`refUntil`, Give Pro, get Pro), then a running trial, then
+ * a key that needs attention, then free. School mode (`lockPro`, the company's pro lock): neither
+ * the trial nor months from friends count on this computer, so only a paid key turns Pro on.
  */
-export function proState(p: { license: License | null; trialStartedAt: number | null; now: number; lockPro?: boolean }): ProState {
+export function proState(p: { license: License | null; trialStartedAt: number | null; now: number; lockPro?: boolean; refUntil?: number | null }): ProState {
   const { license, now } = p
   let paused: PauseReason | null = null
   if (license) {
@@ -127,6 +129,7 @@ export function proState(p: { license: License | null; trialStartedAt: number | 
     else if (s === 'disabled' || s === 'unknown-key' || s === 'device-limit' || s === 'removed') paused = s
     else paused = 'checking'
   }
+  if (!p.lockPro && p.refUntil && p.refUntil > now) return { kind: 'ref', until: p.refUntil }
   const daysLeft = p.lockPro ? 0 : trialDaysLeft(p.trialStartedAt, now)
   if (daysLeft > 0) return { kind: 'trial', daysLeft }
   if (paused) return { kind: 'paused', reason: paused }
@@ -134,7 +137,7 @@ export function proState(p: { license: License | null; trialStartedAt: number | 
 }
 
 export function hasPro(s: ProState): boolean {
-  return s.kind === 'pro' || s.kind === 'trial'
+  return s.kind === 'pro' || s.kind === 'trial' || s.kind === 'ref'
 }
 
 /** New to-do lists: Pro or the trial, or an early user who kept them free (`keepsTodo`, 0.8.0). */
@@ -244,9 +247,10 @@ export type CheckoutSurface =
   | 'why-price-offer'
 /**
  * The plan at the click: never tried, on the trial, trial over, or a paused key. 0.9.2: a trial that
- * started by itself on install reads auto-trial, and auto-trial-ended once it's over.
+ * started by itself on install reads auto-trial, and auto-trial-ended once it's over. 'ref': on Pro
+ * from friends (Give Pro, get Pro).
  */
-export type CheckoutPlan = 'free' | 'trial' | 'trial-ended' | 'paused' | 'auto-trial' | 'auto-trial-ended'
+export type CheckoutPlan = 'free' | 'trial' | 'trial-ended' | 'paused' | 'auto-trial' | 'auto-trial-ended' | 'ref'
 export interface CheckoutFrom {
   surface: CheckoutSurface
   plan: CheckoutPlan
@@ -283,6 +287,7 @@ function labelled(base: string, from?: CheckoutFrom): string {
 
 /** `trialAuto`: the trial (running or over) started by itself on install (0.9.2). */
 export function checkoutPlan(state: ProState, trialAuto = false): CheckoutPlan {
+  if (state.kind === 'ref') return 'ref'
   if (state.kind === 'trial') return trialAuto ? 'auto-trial' : 'trial'
   if (state.kind === 'paused') return 'paused'
   if (state.kind === 'free' && state.trialUsed) return trialAuto ? 'auto-trial-ended' : 'trial-ended'

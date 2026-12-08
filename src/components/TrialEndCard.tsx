@@ -12,6 +12,7 @@ import { loadStats } from '../lib/proStats'
 import { statsLine } from '../lib/statsPlan'
 import { useTodayStrip } from '../lib/todayStrip'
 import { CornerCard, PRIMARY, QUIET } from './CornerCard'
+import { RefNudge } from './ReferralCards'
 
 /**
  * The trial-end recap (0.9.0): in the trial's last two days and on the first tabs after it ends,
@@ -20,7 +21,8 @@ import { CornerCard, PRIMARY, QUIET } from './CornerCard'
  * most two new tabs each, retired when answered. The same for a trial that started by itself on
  * install (0.9.2), and Pro for life sits beside Keep Pro. 0.9.4: a line after the numbers says what
  * stops when the trial ends, naming auto-archive and the Today strip only while they're switched on
- * (trialStopsLine in nudgePlan.ts), and that everything they made stays.
+ * (trialStopsLine in nudgePlan.ts), and that everything they made stays. Give Pro, get Pro adds one
+ * line under the buttons: Pro free for a friend's 6 months, opening Settings at that section.
  */
 export function TrialEndCard() {
   const loaded = useStackableStore((s) => !!s.tree)
@@ -101,6 +103,7 @@ export function TrialEndCard() {
           Not now
         </button>
       </div>
+      <RefNudge onOpen={answer} />
     </CornerCard>
   )
 }

@@ -3845,5 +3845,861 @@ import type { Bookmark as WLink, Space as WSpace, Stack as WStack } from '../src
   eq('wrapped copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
 }
 
+// ---------- Give Pro, get Pro (referrals, 6 Dec 2026; pass 2, 7 Dec) ----------
+// The extension's rules in src/lib/refPlan.ts, and the server's in site/api/_lib/ref.js (plain
+// JavaScript with no imports), run here against an in-memory Blob store that counts operations the
+// way Vercel bills them: each read is a simple operation (an uncached get), each write an advanced
+// one (a put). It has no list. A simulated month runs the extension's rules and the server together
+// against the Hobby plan's allowance.
+import {
+  FRIEND_GETS,
+  GIFT_WON_LINE,
+  PAID_SPANS_MAX,
+  REF_ASK_ANY_TAB_AGE_MS,
+  REF_CAP,
+  REF_COPY,
+  REF_MIN_WAIT_MS,
+  REF_OPEN_GAP_MS,
+  REF_POLL_DAYS,
+  REF_RETRY_MS,
+  REF_SPAN_MS,
+  REF_STORE_URL,
+  SHARE_SUBJECT,
+  SHARE_TARGETS,
+  SHARE_TEXT,
+  activateDue,
+  bankedMs,
+  chainEnd,
+  claimRefusal,
+  cleanName as refCleanName,
+  cornerShownOn,
+  dayToNote,
+  giftDayLabel,
+  giftWaitDay,
+  giftWaitLine,
+  giftWaitTitle,
+  giftWaiting,
+  giftWonDue,
+  giftWonTitle,
+  lastPollPoint,
+  localDay as refLocalDay,
+  makeSecret,
+  monthsWords,
+  nameFromHash,
+  newWins,
+  noteCornerDay,
+  notePaid,
+  openCheckDue,
+  profileInstalledAt,
+  readAskMarker,
+  readCode,
+  readDays,
+  readFriend,
+  readSecret,
+  readSeen,
+  readShared,
+  readSpans,
+  readStatus,
+  readStoredStatus,
+  refAskDue,
+  refEvents,
+  refLink,
+  refPlanLine,
+  refUntil,
+  refView,
+  serverTime,
+  settleDue,
+  shareToNote,
+  shareUrl,
+  statusDue,
+  winAddsTime,
+  winCardDue,
+  winTitle,
+  type RefDays,
+  type RefFriend,
+  type RefStatus,
+  type Span,
+} from '../src/lib/refPlan'
+import {
+  CAP as SERVER_CAP,
+  CODE_LENGTH as SERVER_CODE_LENGTH,
+  IP_CAPS,
+  MIN_WAIT_MS as SERVER_MIN_WAIT_MS,
+  SPAN_MS as SERVER_SPAN_MS,
+  base32,
+  chainUntil,
+  createRef,
+  ipKey,
+  readClaim,
+  readCode as serverReadCode,
+  readSecret as serverReadSecret,
+  readTally,
+  utcDay,
+  utcMonth,
+} from '../site/api/_lib/ref.js'
+import { createHash, createHmac } from 'node:crypto'
+{
+  const D = 86_400_000
+  const H = 3_600_000
+  const MIN = 60_000
+  const T = new Date(2027, 0, 10, 9, 0).getTime() // 10 Jan 2027, 09:00 local
+  const SPAN = REF_SPAN_MS
+
+  // Codes, secrets, names and links
+  eq('ref code: lower case, look-alikes folded, Crockford only, 8 long', [
+    readCode('ABCD2345'), readCode(' abcdi0l5 '), readCode('abcdefgu'), readCode('abc'), readCode('abcd-234'), readCode(42),
+  ], ['abcd2345', 'abcd1015', null, null, null, null])
+  const sixteen = new Uint8Array(16).fill(255)
+  eq('ref secret: 16 bytes as 22 base64url characters, and only that reads back', [makeSecret(sixteen), readSecret(makeSecret(sixteen)), readSecret('short'), readSecret('a+b/'.repeat(5) + 'cd'), makeSecret(new Uint8Array(16)).length], [
+    '_____________________w', '_____________________w', null, null, 22,
+  ])
+  eq('ref name: one line of letters, at most 24, nothing that could be markup', [
+    refCleanName('  Sam <b>Lee</b>  '), refCleanName("Zoë O'Neill"), refCleanName('A'.repeat(40)).length, refCleanName(5), refCleanName('‮evil‬'),
+  ], ['Sam bLeeb', "Zoë O'Neill", 24, '', 'evil'])
+  eq('ref link: the code in the path, the name only in the fragment', [refLink('abcd2345'), refLink('abcd2345', 'Sam Lee'), refLink('abcd2345', '<<>>')], [
+    'https://getstackboard.com/r/abcd2345', 'https://getstackboard.com/r/abcd2345#n=Sam%20Lee', 'https://getstackboard.com/r/abcd2345',
+  ])
+  eq('ref link: the landing page reads the name back from the fragment', [
+    nameFromHash('#n=Sam%20Lee'), nameFromHash('#x=1&n=Zo%C3%AB'), nameFromHash('#n=Sam+Lee'), nameFromHash('#n=%E0%A4%A'), nameFromHash(''), nameFromHash('#name=Sam'),
+  ], ['Sam Lee', 'Zoë', 'Sam Lee', '', '', ''])
+  eq('ref store link: the listing, labelled as a referral', REF_STORE_URL, 'https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma?utm_source=referral&utm_campaign=give-get')
+
+  // Sharing: each app's own address, the text and the link intact (the name's # included)
+  const link = refLink('abcd2345', 'Sam')
+  const q = (u: string, k: string) => new URL(u).searchParams.get(k)
+  const urls = Object.fromEntries(SHARE_TARGETS.map((t) => [t.key, shareUrl(t.key, link)]))
+  eq('ref share: five apps in order', SHARE_TARGETS.map((t) => t.label), ['Email', 'WhatsApp', 'X', 'LinkedIn', 'Telegram'])
+  eq('ref share: every address and what it carries', [
+    urls.email.startsWith('mailto:?'), q(urls.email, 'subject'), q(urls.email, 'body'),
+    new URL(urls.whatsapp).origin + new URL(urls.whatsapp).pathname, q(urls.whatsapp, 'text'),
+    new URL(urls.x).origin + new URL(urls.x).pathname, q(urls.x, 'text'), q(urls.x, 'url'),
+    new URL(urls.linkedin).origin + new URL(urls.linkedin).pathname, q(urls.linkedin, 'url'),
+    new URL(urls.telegram).origin + new URL(urls.telegram).pathname, q(urls.telegram, 'url'), q(urls.telegram, 'text'),
+  ], [
+    true, SHARE_SUBJECT, `${SHARE_TEXT} ${link}`,
+    'https://wa.me/', `${SHARE_TEXT} ${link}`,
+    'https://x.com/intent/post', SHARE_TEXT, link,
+    'https://www.linkedin.com/sharing/share-offsite/', link,
+    'https://t.me/share/url', link, SHARE_TEXT,
+  ])
+  eq('ref share: the email body keeps spaces as %20 (mail apps read + literally)', urls.email.includes('+'), false)
+
+  // Who may claim
+  const base = { code: 'abcd2345', lockPro: false, now: T, installedAt: T - 2 * D, early: false, claimed: false, ownCode: null }
+  eq('ref claim: a profile under 7 days old claims; each refusal in its order', [
+    claimRefusal(base),
+    claimRefusal({ ...base, lockPro: true, code: null }),
+    claimRefusal({ ...base, code: null }),
+    claimRefusal({ ...base, ownCode: 'abcd2345', claimed: true }),
+    claimRefusal({ ...base, claimed: true }),
+    claimRefusal({ ...base, installedAt: T - 7 * D }),
+    claimRefusal({ ...base, installedAt: T - 7 * D + 60_000 }),
+    claimRefusal({ ...base, early: true }),
+    claimRefusal({ ...base, installedAt: null }),
+    claimRefusal({ ...base, ownCode: 'zzzzzzzz' }),
+  ], [null, 'locked', 'invalid', 'own', 'claimed', 'not-new', null, 'not-new', null, null])
+  eq('ref claim: the earliest install signal counts; none at all is a brand-new install', [
+    profileInstalledAt([null, undefined, 0, T - 3 * D, T - D]), profileInstalledAt([]), profileInstalledAt([NaN as unknown as number]),
+  ], [T - 3 * D, null, null])
+  eq("ref claim: the server's time is kept, unless the clocks are more than a day apart", [serverTime(T - H, T), serverTime(T - D, T), serverTime(T + 2 * D, T), serverTime('x', T), serverTime(NaN, T)], [T - H, T - D, T, T, T])
+  eq('ref friend: what the service worker keeps reads back, with the third day once it came; junk reads as none', [
+    readFriend({ code: 'ABCD2345', name: 'Sam<', at: T }), readFriend({ code: 'abcd2345', name: 'Sam', at: T, wonAt: T + 2 * D }), readFriend({ code: 'abcd2345', at: T, wonAt: -1 }),
+    readFriend({ code: 'nope', at: T }), readFriend({ code: 'abcd2345' }), readFriend(null),
+  ], [{ code: 'abcd2345', name: 'Sam', at: T }, { code: 'abcd2345', name: 'Sam', at: T, wonAt: T + 2 * D }, { code: 'abcd2345', name: '', at: T }, null, null, null])
+
+  // The friend's three days: 3 local days within 30, and 48 hours before the server counts them
+  const friend: RefFriend = { code: 'abcd2345', name: 'Sam', at: T }
+  const won: RefFriend = { ...friend, wonAt: T + 2 * D }
+  const noDays = readDays(undefined)
+  const oneDay: RefDays = { days: ['2027-01-10'] }
+  const twoDays: RefDays = { days: ['2027-01-10', '2027-01-11'] }
+  const three: RefDays = { days: ['2027-01-10', '2027-01-11', '2027-01-12'] }
+  eq('ref days: today counts once, until 3 are in, within 30 days, and never after the third day', [
+    dayToNote({ friend, days: noDays, now: T }),
+    dayToNote({ friend, days: { days: [refLocalDay(T)] }, now: T + 3 * H }),
+    dayToNote({ friend, days: { days: [refLocalDay(T)] }, now: T + D }),
+    dayToNote({ friend, days: three, now: T + 5 * D }),
+    dayToNote({ friend, days: noDays, now: T + 31 * D }),
+    dayToNote({ friend, days: { days: [], settledAt: T }, now: T + D }),
+    dayToNote({ friend: won, days: noDays, now: T + 3 * D }),
+  ], ['2027-01-10', null, '2027-01-11', null, null, null, null])
+  eq('ref third day: 3 days and 48 hours since the claim, until an answer is kept', [
+    settleDue({ friend, days: three, now: T + 47 * H }),
+    settleDue({ friend, days: three, now: T + 48 * H }),
+    settleDue({ friend, days: twoDays, now: T + 5 * D }),
+    settleDue({ friend: won, days: three, now: T + 5 * D }),
+    settleDue({ friend, days: { ...three, settledAt: T + 3 * D }, now: T + 5 * D }),
+  ], [false, true, false, false, false])
+  eq('ref third day: after a call that got no answer, the next try waits an hour', [
+    activateDue({ friend, days: three, now: T + 48 * H, triedAt: null }),
+    activateDue({ friend, days: three, now: T + 48 * H, triedAt: T + 48 * H - 30 * MIN }),
+    activateDue({ friend, days: three, now: T + 48 * H, triedAt: T + 48 * H - REF_RETRY_MS }),
+    activateDue({ friend, days: three, now: T + 47 * H, triedAt: null }),
+  ], [true, false, true, false])
+  // Late at night: three local days come within 25 hours, and the 48 hours still hold the call back.
+  const late: RefFriend = { ...friend, at: new Date(2027, 0, 10, 23, 30).getTime() }
+  let lateDays = readDays(undefined)
+  for (const at of [late.at, new Date(2027, 0, 11, 0, 10).getTime(), new Date(2027, 0, 12, 0, 20).getTime()]) {
+    const d = dayToNote({ friend: late, days: lateDays, now: at })
+    if (d) lateDays = { days: [...lateDays.days, d] }
+  }
+  eq('ref third day: three days in 25 hours still wait for 48', [lateDays.days, settleDue({ friend: late, days: lateDays, now: new Date(2027, 0, 12, 0, 20).getTime() }), settleDue({ friend: late, days: lateDays, now: late.at + 48 * H })], [
+    ['2027-01-10', '2027-01-11', '2027-01-12'], false, true,
+  ])
+  eq('ref days: junk is dropped, 3 at most', readDays({ days: ['2027-01-10', 'x', 5, '2027-01-11', '2027-01-12', '2027-01-13'], settledAt: -1 }), { days: ['2027-01-10', '2027-01-11', '2027-01-12'] })
+
+  // The server's answer about a link
+  const got = readStatus({ code: 'ABCD2345', joined: 3, wins: [T + 2 * D, T + D, 'x', -5], until: 5 }, T + 4 * D)
+  eq('ref status: read in our words, the wins sorted, joined never below the wins', got, { code: 'abcd2345', joined: 3, wins: [T + D, T + 2 * D], checkedAt: T + 4 * D })
+  const fourteen = Array.from({ length: 14 }, (_, i) => T + i)
+  eq('ref status: junk is none, and 14 wins keep the first 12', [readStatus(null, T), readStatus({}, T), readStatus({ joined: 1, wins: fourteen }, T)?.wins.length, readStatus({ joined: 1, wins: fourteen }, T)?.joined], [null, null, 12, 12])
+  eq('ref status: a kept answer keeps its time (0 for a link not asked about yet); one without a time is none', [
+    readStoredStatus({ ...got, checkedAt: T })?.checkedAt, readStoredStatus({ code: 'abcd2345', joined: 0, wins: [], checkedAt: 0 }), readStoredStatus({ joined: 1 }), readStoredStatus({ ...got, checkedAt: -1 }),
+  ], [T, { code: 'abcd2345', joined: 0, wins: [], checkedAt: 0 }, null, null])
+  const st = (p: Partial<RefStatus>): RefStatus => ({ code: 'abcd2345', joined: 0, wins: [], checkedAt: T, ...p })
+
+  // When the extension asks: after a share, at 1, 3, 7, 14, 21 and 35 days, and when the section opens
+  eq('ref shared: when the link last went out', [readShared({ at: T }), readShared({ at: -5 }), readShared(null), readShared({ at: 'x' })], [T, null, null, null])
+  eq('ref shared: the first share is kept, then one an hour after the last', [shareToNote(null, T), shareToNote(T, T + 59 * MIN), shareToNote(T, T + H), shareToNote(T, T - D)], [true, false, true, true])
+  eq('ref checks: the points are 1, 3, 7, 14, 21 and 35 days after the last share', [
+    REF_POLL_DAYS, lastPollPoint(null, T), lastPollPoint(T, T + 23 * H), lastPollPoint(T, T + D), lastPollPoint(T, T + 5 * D), lastPollPoint(T, T + 34 * D), lastPollPoint(T, T + 400 * D),
+  ], [[1, 3, 7, 14, 21, 35], null, null, T + D, T + 3 * D, T + 21 * D, T + 35 * D])
+  const due = (p: { sharedAt?: number | null; checkedAt?: number; now: number; triedAt?: number | null }) =>
+    statusDue({ sharedAt: p.sharedAt === undefined ? T : p.sharedAt, checkedAt: p.checkedAt ?? 0, now: p.now, triedAt: p.triedAt ?? null })
+  eq('ref checks: a link never shared is never checked', [due({ sharedAt: null, now: T + D }), due({ sharedAt: null, now: T + 100 * D })], [false, false])
+  eq('ref checks: a shared link, once at each point, at the first new tab after it', [
+    due({ now: T + 12 * H }),
+    due({ now: T + D + H }),
+    due({ checkedAt: T + D + H, now: T + D + 2 * H }),
+    due({ checkedAt: T + D + H, now: T + 3 * D }),
+    due({ checkedAt: T + 3 * D, now: T + 6 * D }),
+    due({ checkedAt: T + 21 * D, now: T + 34 * D }),
+    due({ checkedAt: T + 21 * D, now: T + 40 * D }),
+    due({ checkedAt: T + 40 * D, now: T + 300 * D }),
+  ], [false, true, false, true, false, false, true, false])
+  eq('ref checks: sharing again starts the points over', [due({ sharedAt: T + 10 * D, checkedAt: T + 7 * D, now: T + 10 * D + H }), due({ sharedAt: T + 10 * D, checkedAt: T + 7 * D, now: T + 11 * D })], [false, true])
+  eq('ref checks: a check kept a day ahead (another clock) counts as old; an hour after a call that got no answer', [
+    due({ checkedAt: T + 10 * D, now: T + 3 * D }), due({ now: T + D, triedAt: T + D - 30 * MIN }), due({ now: T + D, triedAt: T + D - H }),
+  ], [true, false, true])
+  const open = (p: { sharedAt?: number | null; checkedAt?: number; now: number; triedAt?: number | null }) =>
+    openCheckDue({ sharedAt: p.sharedAt === undefined ? T : p.sharedAt, checkedAt: p.checkedAt ?? 0, now: p.now, triedAt: p.triedAt ?? null })
+  eq('ref checks: opening Give Pro, get Pro checks a shared link at most hourly, and a link never shared never', [
+    open({ sharedAt: null, now: T + D }),
+    open({ now: T + 5 * MIN }),
+    open({ checkedAt: T + 5 * MIN, now: T + 30 * MIN }),
+    open({ checkedAt: T + 5 * MIN, now: T + 5 * MIN + REF_OPEN_GAP_MS }),
+    open({ checkedAt: T + 5 * MIN, now: T + 2 * H, triedAt: T + 2 * H - 10 * MIN }),
+  ], [false, true, false, true, false])
+
+  // How long Pro from friends runs
+  eq('ref chain: 6 months per event, each after the later of the event and the end so far', [
+    chainEnd([]), chainEnd([T]), chainEnd([T, T + 10 * D]), chainEnd([T + 10 * D, T]), chainEnd([T, T + 300 * D]),
+  ], [0, T + SPAN, T + 2 * SPAN, T + 2 * SPAN, T + 300 * D + SPAN])
+  eq('ref chain: paid time stops the clock and the months carry on after it', [
+    chainEnd([T], [[T + 10 * D, T + 40 * D]]),
+    chainEnd([T + 20 * D], [[T + 10 * D, T + 40 * D]]),
+    chainEnd([T], [[T + 200 * D, T + 210 * D]]),
+    chainEnd([T], [[T + 10 * D, T + 20 * D], [T + 15 * D, T + 30 * D]]),
+    chainEnd([T, T + D], [[T - 5 * D, T + 5 * D]]),
+  ], [T + SPAN + 30 * D, T + 40 * D + SPAN, T + SPAN, T + SPAN + 20 * D, T + 5 * D + 2 * SPAN])
+  eq('ref chain: the server chains the same way before paid time', [chainUntil([T, T + 10 * D, T + 400 * D]), chainEnd([T, T + 10 * D, T + 400 * D])], [T + 400 * D + SPAN, T + 400 * D + SPAN])
+  eq("ref events: the friend's own third day, then the first 12 friends counted", [
+    refEvents({ friend, status: null }),
+    refEvents({ friend: won, status: null }),
+    refEvents({ friend: won, status: st({ wins: [T + D, T + 5 * D] }) }),
+    refEvents({ friend: null, status: st({ wins: fourteen }) }).length,
+  ], [[], [T + 2 * D], [T + D, T + 2 * D, T + 5 * D], 12])
+  eq('ref view: nothing before the third day, 6 months from it, nothing once they end', [
+    refView({ friend, status: null, paid: [], now: T + D }),
+    refView({ friend: won, status: null, paid: [], now: T + 3 * D }),
+    refView({ friend: won, status: null, paid: [], now: T + 2 * D + SPAN }),
+    refView({ friend: null, status: null, paid: [], now: T }),
+  ], [{ until: null }, { until: T + 2 * D + SPAN }, { until: null }, { until: null }])
+  eq('ref view: the dates hold with no check at all (a status 200 days old changes nothing)', refUntil({ friend: won, status: st({ wins: [T + 3 * D, T + 4 * D], checkedAt: T - 200 * D }), paid: [], now: T + 5 * D }), T + 2 * D + 3 * SPAN)
+
+  // Precedence: a granted paid key, then Pro from friends, then the trial, then a key with a problem, then free
+  const okKey = { key: 'SB-OK', status: 'granted' as const, checkedAt: T, okAt: T }
+  const badKey = { key: 'SB-OFF', status: 'disabled' as const, checkedAt: T }
+  eq('ref precedence: paid key > Pro from friends > trial > key with a problem > free', [
+    proState({ license: okKey, trialStartedAt: T, now: T + D, refUntil: T + SPAN }),
+    proState({ license: null, trialStartedAt: T, now: T + D, refUntil: T + SPAN }),
+    proState({ license: badKey, trialStartedAt: null, now: T + D, refUntil: T + SPAN }),
+    proState({ license: null, trialStartedAt: T, now: T + D, refUntil: T }),
+    proState({ license: badKey, trialStartedAt: null, now: T + D, refUntil: null }),
+    proState({ license: null, trialStartedAt: T - 30 * D, now: T + D, refUntil: null }),
+  ], [
+    { kind: 'pro' }, { kind: 'ref', until: T + SPAN }, { kind: 'ref', until: T + SPAN }, { kind: 'trial', daysLeft: 13 }, { kind: 'paused', reason: 'disabled' }, { kind: 'free', trialUsed: true },
+  ])
+  eq('ref precedence: under the pro lock only a paid key counts', [
+    proState({ license: null, trialStartedAt: T, now: T + D, refUntil: T + SPAN, lockPro: true }),
+    proState({ license: okKey, trialStartedAt: null, now: T + D, refUntil: T + SPAN, lockPro: true }),
+  ], [{ kind: 'free', trialUsed: true }, { kind: 'pro' }])
+  eq('ref precedence: Pro from friends is Pro, and its checkouts say so', [hasPro({ kind: 'ref', until: T }), checkoutPlan({ kind: 'ref', until: T }, true)], [true, 'ref'])
+  eq('ref plan line', refPlanLine(new Date(2027, 6, 11, 12).getTime()), 'Pro from friends, until 11 Jul 2027')
+
+  // Paid time
+  eq('ref paid: a paid key stretches the last span once a day, or starts one after a gap', [
+    notePaid([], T, false), notePaid([], T, true), notePaid([[T, T]], T + 12 * H, true), notePaid([[T, T]], T + 2 * D, true), notePaid([[T, T]], T + 20 * D, true), notePaid([[T, T + 5 * D]], T + D, true),
+  ], [null, [[T, T]], null, [[T, T + 2 * D]], [[T, T], [T + 20 * D, T + 20 * D]], null])
+  const many = Array.from({ length: PAID_SPANS_MAX }, (_, i) => [T + i * 40 * D, T + i * 40 * D] as Span)
+  eq('ref paid: the newest 24 spans are kept, and junk is dropped', [
+    notePaid(many, T + 2000 * D, true)?.length, notePaid(many, T + 2000 * D, true)?.[0][0], readSpans({ spans: [[T, T + D], [T + D, T], 'x', [5]] }), readSpans(null),
+  ], [PAID_SPANS_MAX, T + 40 * D, [[T, T + D]], []])
+  eq('ref paid: months saved behind a paid plan, in words', [
+    bankedMs({ until: T + 100 * D, paid: [[T - 5 * D, T]], now: T }), bankedMs({ until: T + 100 * D, paid: [], now: T }), bankedMs({ until: null, paid: [[T, T]], now: T }),
+    monthsWords(SPAN), monthsWords(SPAN / 6), monthsWords(2 * SPAN), monthsWords(0), monthsWords(1),
+  ], [100 * D, 0, 0, '6 months', '1 month', '12 months', '0 months', '1 month'])
+
+  // The cards
+  const unseen = readSeen(undefined)
+  eq('ref seen: reads back, junk as nothing seen', [unseen, readSeen({ wins: 2, gift: true, giftDay: 2 }), readSeen({ wins: -1, gift: 'yes', giftDay: 9 })], [
+    { wins: 0, gift: false, giftDay: 0 }, { wins: 2, gift: true, giftDay: 2 }, { wins: 0, gift: false, giftDay: 3 },
+  ])
+  eq('ref gift: the days so far while the 6 months wait, within 30 days of the claim', [
+    giftWaiting({ friend, days: noDays, now: T }),
+    giftWaiting({ friend, days: twoDays, now: T + D }),
+    giftWaiting({ friend, days: three, now: T + 47 * H }),
+    giftWaiting({ friend: won, days: three, now: T + 3 * D }),
+    giftWaiting({ friend, days: { ...three, settledAt: T + 3 * D }, now: T + 3 * D }),
+    giftWaiting({ friend, days: oneDay, now: T + 31 * D }),
+    giftWaiting({ friend: null, days: noDays, now: T }),
+  ], [0, 2, 3, null, null, null, null])
+  const wait = { friend, days: oneDay, seen: unseen, now: T, lockPro: false, welcoming: false }
+  eq('ref gift card: day 1 and day 2, once each; never under the lock, on the welcome screen or once the months came', [
+    giftWaitDay(wait),
+    giftWaitDay({ ...wait, seen: { ...unseen, giftDay: 1 } }),
+    giftWaitDay({ ...wait, days: twoDays, seen: { ...unseen, giftDay: 1 } }),
+    giftWaitDay({ ...wait, days: twoDays, seen: { ...unseen, giftDay: 2 } }),
+    giftWaitDay({ ...wait, days: three }),
+    giftWaitDay({ ...wait, days: noDays }),
+    giftWaitDay({ ...wait, lockPro: true }),
+    giftWaitDay({ ...wait, welcoming: true }),
+    giftWaitDay({ ...wait, friend: won }),
+  ], [1, null, 2, null, null, null, null, null, null])
+  eq('ref gift card: the words while the months wait', [
+    giftWaitTitle('Sam'), giftWaitTitle(' '), giftDayLabel(1), giftWaitLine(1, true), giftWaitLine(2, false), giftWaitLine(0, false), giftWaitLine(3, false),
+  ], [
+    'Sam sent you 6 months of Pro',
+    'A friend sent you 6 months of Pro',
+    'Day 1 of 3',
+    'Use Stackboard on 2 more days and the 6 months are yours. Your free trial keeps Pro on until then.',
+    'Use Stackboard on 1 more day and the 6 months are yours.',
+    'Use Stackboard on 3 more days and the 6 months are yours.',
+    'Your 3 days are done, so the 6 months start on a new tab soon.',
+  ])
+  const wonCard = { friend: won, seen: unseen, now: T + 2 * D, lockPro: false, welcoming: false }
+  eq("ref gift card: on the third day's answer, once, while the 6 months run", [
+    giftWonDue(wonCard), giftWonDue({ ...wonCard, seen: { ...unseen, gift: true } }), giftWonDue({ ...wonCard, friend }), giftWonDue({ ...wonCard, now: T + 2 * D + SPAN }),
+    giftWonDue({ ...wonCard, lockPro: true }), giftWonDue({ ...wonCard, welcoming: true }),
+  ], [true, false, false, false, false, false])
+  const julyEnd = new Date(2027, 6, 11, 12).getTime()
+  eq('ref gift card: the words on the third day', [
+    giftWonTitle({ name: 'Sam', until: julyEnd, banked: false }), giftWonTitle({ name: '', until: julyEnd, banked: false }), giftWonTitle({ name: 'Sam', until: julyEnd, banked: true }), GIFT_WON_LINE,
+  ], [
+    '6 months of Pro are yours, a gift from Sam, until 11 Jul 2027',
+    '6 months of Pro are yours, a gift from a friend, until 11 Jul 2027',
+    '6 months of Pro are yours, a gift from Sam, saved for when your paid plan ends',
+    'Auto-archive, daily snapshots, to-do lists and more looks are all on.',
+  ])
+  eq('ref win card: each friend counted, once', [
+    newWins({ status: st({ wins: [T, T + D, T + 2 * D] }), seen: { ...unseen, wins: 1 } }),
+    newWins({ status: st({ wins: [T, T + D, T + 2 * D] }), seen: { ...unseen, wins: 3 } }),
+    newWins({ status: null, seen: unseen }),
+    winCardDue({ fresh: 1, lockPro: false, welcoming: false }), winCardDue({ fresh: 1, lockPro: true, welcoming: false }), winCardDue({ fresh: 0, lockPro: false, welcoming: false }),
+  ], [2, 0, 0, true, false, false])
+  eq('ref win card: the words for a first win, more on top, two at once, saved behind a paid plan, and for life', [
+    winTitle({ count: 1, until: julyEnd, banked: false, lifetime: false, more: false }),
+    winTitle({ count: 1, until: julyEnd, banked: false, lifetime: false, more: true }),
+    winTitle({ count: 2, until: julyEnd, banked: false, lifetime: false, more: false }),
+    winTitle({ count: 2, until: julyEnd, banked: false, lifetime: false, more: true }),
+    winTitle({ count: 1, until: julyEnd, banked: true, lifetime: false, more: false }),
+    winTitle({ count: 1, until: julyEnd, banked: false, lifetime: true, more: true }),
+  ], [
+    'A friend you invited is using Stackboard: 6 months of Pro for you, until 11 Jul 2027',
+    'A friend you invited is using Stackboard: 6 more months of Pro for you, now until 11 Jul 2027',
+    '2 friends you invited are using Stackboard: 12 months of Pro for you, until 11 Jul 2027',
+    '2 friends you invited are using Stackboard: 12 more months of Pro for you, now until 11 Jul 2027',
+    'A friend you invited is using Stackboard: 6 more months of Pro for you, saved for when your paid plan ends',
+    'A friend you invited is using Stackboard. Thanks for sharing it!',
+  ])
+  eq('ref win card: "more" only on top of Pro from friends still running when the friend counted', [
+    winAddsTime({ friend: null, status: st({ wins: [T] }), seenWins: 0, paid: [] }), // the first win
+    winAddsTime({ friend: null, status: st({ wins: [T, T + 30 * D] }), seenWins: 1, paid: [] }), // the first's months still run
+    winAddsTime({ friend: null, status: st({ wins: [T, T + 200 * D] }), seenWins: 1, paid: [] }), // they ran out first
+    winAddsTime({ friend: null, status: st({ wins: [T, T + D] }), seenWins: 0, paid: [] }), // two at once, nothing before
+    winAddsTime({ friend: { ...friend, wonAt: T - 10 * D }, status: st({ wins: [T] }), seenWins: 0, paid: [] }), // own 6 months as a friend
+    winAddsTime({ friend: { ...friend, wonAt: T + D }, status: st({ wins: [T] }), seenWins: 0, paid: [] }), // own months came later
+    winAddsTime({ friend: null, status: st({ wins: [T, T + 200 * D] }), seenWins: 1, paid: [[T + 10 * D, T + 60 * D]] }), // paid time held them
+    winAddsTime({ friend: null, status: st({ wins: [T] }), seenWins: 1, paid: [] }), // nothing new
+  ], [false, true, false, false, true, false, true, false])
+  const ask = { trigger: 'win' as const, now: T, installedAt: T - 6 * D, opens: 20, marker: { shows: 0, at: 0 }, hasLink: false, cornerToday: false, lockPro: false, welcoming: false }
+  eq('ref ask: after a win from day 5 and 15 new tabs, any new tab from day 10, twice, 14 days apart', [
+    refAskDue(ask),
+    refAskDue({ ...ask, trigger: 'load' }),
+    refAskDue({ ...ask, trigger: 'load', installedAt: T - REF_ASK_ANY_TAB_AGE_MS }),
+    refAskDue({ ...ask, installedAt: T - 4.9 * D }),
+    refAskDue({ ...ask, opens: 14 }),
+    refAskDue({ ...ask, marker: { shows: 1, at: T - 13 * D } }),
+    refAskDue({ ...ask, marker: { shows: 1, at: T - 14 * D } }),
+    refAskDue({ ...ask, marker: { shows: 2, at: T - 30 * D } }),
+    refAskDue({ ...ask, marker: { shows: -1, at: T - 30 * D } }),
+  ], [true, false, true, false, false, false, true, false, false])
+  eq('ref ask: never with a link, on a day another card showed, under the lock or on the welcome screen', [
+    refAskDue({ ...ask, hasLink: true }), refAskDue({ ...ask, cornerToday: true }), refAskDue({ ...ask, lockPro: true }), refAskDue({ ...ask, welcoming: true }),
+  ], [false, false, false, false])
+  eq('ref ask: its marker reads back, junk as never shown', [readAskMarker(null), readAskMarker('{"shows":1,"at":5}'), readAskMarker('junk'), readAskMarker('{"shows":"x","at":-2}')], [
+    { shows: 0, at: 0 }, { shows: 1, at: 5 }, { shows: 0, at: 0 }, { shows: 0, at: 0 },
+  ])
+  eq("ref corner day: the day's record, and whether anything else showed", [
+    noteCornerDay(null, '2026-12-07', 'whatsNew'),
+    noteCornerDay('2026-12-07 whatsNew', '2026-12-07', 'rating'),
+    noteCornerDay('2026-12-07 whatsNew', '2026-12-07', 'whatsNew'),
+    noteCornerDay('2026-12-06 whatsNew,rating', '2026-12-07', 'refAsk'),
+    cornerShownOn('2026-12-07 refAsk', '2026-12-07', 'refAsk'),
+    cornerShownOn('2026-12-07 refAsk,moment', '2026-12-07', 'refAsk'),
+    cornerShownOn('2026-12-06 moment', '2026-12-07', 'refAsk'),
+    cornerShownOn(null, '2026-12-07', 'refAsk'),
+    cornerShownOn('junk', '2026-12-07', 'refAsk'),
+  ], ['2026-12-07 whatsNew', '2026-12-07 whatsNew,rating', null, '2026-12-07 refAsk', false, true, false, false, false])
+
+  // The server, against an in-memory Blob store that counts what Vercel bills.
+  type Kept = { data: unknown; etag: string }
+  type WriteOpts = { etag?: string | null }
+  const memoryStore = (counting: () => boolean = () => true) => {
+    const files = new Map<string, Kept>()
+    const ops = { advanced: 0, simple: 0 }
+    let n = 0
+    const clash = () => Object.assign(new Error('the file changed'), { conflict: true })
+    return {
+      files,
+      ops,
+      /** An uncached get: 1 simple operation, found or not. */
+      async read(pathname: string) {
+        if (counting()) ops.simple++
+        const f = files.get(pathname)
+        return f ? { data: JSON.parse(JSON.stringify(f.data)), etag: f.etag } : null
+      },
+      /** A put: 1 advanced operation, even when its condition fails. */
+      async write(pathname: string, data: unknown, { etag }: WriteOpts = {}) {
+        if (counting()) ops.advanced++
+        const f = files.get(pathname)
+        if (etag === null && f) throw clash()
+        if (typeof etag === 'string' && f?.etag !== etag) throw clash()
+        files.set(pathname, { data: JSON.parse(JSON.stringify(data)), etag: `"e${++n}"` })
+      },
+    }
+  }
+  type Store = ReturnType<typeof memoryStore>
+  const sha = async (text: string) => createHash('sha256').update(text).digest('hex')
+  const hmac = (salt: string) => async (text: string) => createHmac('sha256', salt).update(text).digest('hex')
+  const server = (opts: { monthJoins?: number; salt?: string; store?: Pick<Store, 'read' | 'write'> } = {}) => {
+    let now = T
+    const store = memoryStore()
+    const ref = createRef({ store: opts.store ?? store, hash: sha, mac: hmac(opts.salt ?? 'test-salt'), now: () => now, monthJoins: opts.monthJoins })
+    return { store, ref, at: (t: number) => (now = t) }
+  }
+  const secret = (c: string) => c.repeat(22)
+  const codeOf = (r: { body: unknown }) => (r.body as { code: string }).code
+  const delta = (store: Store, before: { advanced: number; simple: number }) => ({ advanced: store.ops.advanced - before.advanced, simple: store.ops.simple - before.simple })
+  const IP = '203.0.113.7'
+
+  eq('ref server: the same rules as the extension', [SERVER_SPAN_MS === REF_SPAN_MS, SERVER_CAP === REF_CAP, SERVER_MIN_WAIT_MS === REF_MIN_WAIT_MS, SERVER_CODE_LENGTH], [true, true, true, 8])
+  eq('ref server: codes and secrets read the same on both sides', [
+    ...['ABCD2345', ' abcdi0l5 ', 'abcdefgu', 'abc', 42].map((c) => serverReadCode(c) === readCode(c)),
+    ...[secret('a'), 'short', 'a+b/'.repeat(5) + 'cd'].map((s) => serverReadSecret(s) === readSecret(s)),
+  ], [true, true, true, true, true, true, true, true])
+  eq('ref server: 5 bits a character from the hash, Crockford', [base32('00000', 4), base32('ffffffffff', 8), base32('0842', 3), base32('zz', 2)], ['0000', 'zzzzzzzz', '111', ''])
+  eq('ref server: the UTC day and month', [utcDay(Date.UTC(2027, 0, 31, 23, 59)), utcMonth(Date.UTC(2027, 0, 31, 23, 59)), utcMonth(Date.UTC(2027, 1, 1))], ['2027-01-31', '2027-01', '2027-02'])
+  eq('ref server: a tally reads back sorted, one win per friend, 12 at most; junk as zeros', [
+    readTally(null),
+    readTally({ joined: 2.7, lastJoinAt: T, wins: [{ f: 'b', at: T + D }, { f: 'a', at: T }, { f: 'a', at: T + 5 * D }, { f: 5, at: T }, { f: 'c', at: -1 }] }),
+    readTally({ joined: 20, wins: Array.from({ length: 14 }, (_, i) => ({ f: `f${i}`, at: T + i })) }).wins.length,
+  ], [{ joined: 0, lastJoinAt: null, wins: [] }, { joined: 2, lastJoinAt: T, wins: [{ f: 'a', at: T }, { f: 'b', at: T + D }] }, 12])
+  eq('ref server: a claim reads back, with its third day once it came', [
+    readClaim({ code: 'ABCD2345', at: T }), readClaim({ code: 'abcd2345', at: T, wonAt: T + 2 * D, counted: false }), readClaim({ code: 'abcd2345', at: T, wonAt: T + 2 * D }), readClaim({ code: 'bad', at: T }), readClaim(null),
+  ], [{ code: 'abcd2345', at: T }, { code: 'abcd2345', at: T, wonAt: T + 2 * D, counted: false }, { code: 'abcd2345', at: T, wonAt: T + 2 * D, counted: true }, null, null])
+
+  {
+    const { store, ref, at } = server()
+    const made = await ref.create(secret('a'), IP)
+    const code = codeOf(made)
+    const again = await ref.create(secret('a'), IP)
+    const salted = codeOf(await server({ salt: 'another-salt' }).ref.create(secret('a'), IP))
+    const otherProfile = codeOf(await ref.create(secret('b'), IP))
+    eq('ref server new: a link per profile, the same every time, made from the salt, with nothing stored', [
+      made.status, readCode(code) === code, again.body, salted !== code, otherProfile !== code, store.files.size, { ...store.ops },
+    ], [200, true, { code }, true, true, 0, { advanced: 0, simple: 0 }])
+    const forged = [...'0123456789abcdefghjkmnpqrstvwxyz'].filter((c) => c !== code[7]).map((c) => code.slice(0, 7) + c)
+    let forgedOk = 0
+    for (const f of forged) if (((await ref.valid(f)).body as { valid: boolean }).valid) forgedOk++
+    eq('ref server valid: a made link works, the same link with another last character never does, and nothing is read', [
+      (await ref.valid(code)).body, (await ref.valid(code.toUpperCase())).body, (await ref.valid('bad')).body, forged.length, forgedOk, { ...store.ops },
+    ], [{ valid: true }, { valid: true }, { valid: false }, 31, 0, { advanced: 0, simple: 0 }])
+    let lucky = 0
+    for (let i = 0; i < 3200; i++) if (((await ref.valid(base32(createHash('sha256').update(`random ${i}`).digest('hex'), 8))).body as { valid: boolean }).valid) lucky++
+    eq('ref server valid: about 1 random code in 32 passes the check character (a join to one claims a link nobody holds)', lucky > 60 && lucky < 140, true)
+
+    eq('ref server join: never your own link or a link not made here, and neither reads anything', [await ref.join(code, secret('a'), IP), await ref.join(forged[0], secret('b'), IP), { ...store.ops }], [
+      { status: 403, body: { ok: false, reason: 'own' } }, { status: 404, body: { ok: false, reason: 'invalid' } }, { advanced: 0, simple: 0 },
+    ])
+    const joined = await ref.join(code, secret('b'), IP)
+    eq('ref server join: a new friend joins now, for 3 reads and 3 writes (the claim, the month, the tally)', [joined, { ...store.ops }], [{ status: 200, body: { at: T } }, { advanced: 3, simple: 3 }])
+    at(T + H)
+    const other = codeOf(await ref.create(secret('c'), IP))
+    let before = { ...store.ops }
+    const sameAgain = await ref.join(code, secret('b'), IP)
+    const otherLink = await ref.join(other, secret('b'), IP)
+    eq('ref server join: one claim per profile; the same claim again (a lost answer) gets the same answer; one read each', [sameAgain, otherLink, delta(store, before)], [
+      { status: 200, body: { at: T } }, { status: 409, body: { ok: false, reason: 'claimed' } }, { advanced: 0, simple: 2 },
+    ])
+
+    eq('ref server activate: only a friend who joined that link', [(await ref.activate(code, secret('d'), IP)).body, (await ref.activate(other, secret('b'), IP)).body], [
+      { ok: false, reason: 'not-joined' }, { ok: false, reason: 'not-joined' },
+    ])
+    at(T + 47 * H)
+    eq('ref server activate: not before 48 hours', await ref.activate(code, secret('b'), IP), { status: 425, body: { ok: false, reason: 'early' } })
+    at(T + 48 * H)
+    before = { ...store.ops }
+    const won1 = await ref.activate(code, secret('b'), IP)
+    const cost = delta(store, before)
+    eq("ref server activate: from 48 hours the friend's 6 months start and count for the link, for 2 reads and 2 writes", [won1, cost], [
+      { status: 200, body: { at: T + 48 * H, until: T + 48 * H + SPAN, counted: true } }, { advanced: 2, simple: 2 },
+    ])
+    at(T + 50 * H)
+    before = { ...store.ops }
+    eq('ref server activate: asking again (a lost answer) gets the same answer for one read', [await ref.activate(code, secret('b'), IP), delta(store, before)], [won1, { advanced: 0, simple: 1 }])
+
+    before = { ...store.ops }
+    eq('ref server status: the link, who joined, who counted and until when, for one read', [(await ref.status(secret('a'))).body, delta(store, before)], [
+      { code, joined: 1, wins: [T + 48 * H], until: T + 48 * H + SPAN }, { advanced: 0, simple: 1 },
+    ])
+    eq('ref server status: a link nobody joined', (await ref.status(secret('e'))).body, { code: codeOf(await ref.create(secret('e'), IP)), joined: 0, wins: [], until: null })
+    eq('ref server: malformed calls are refused', [
+      (await ref.create('x', IP)).status, (await ref.join(code, 'x', IP)).status, (await ref.join('bad', secret('b'), IP)).status, (await ref.activate('bad', secret('b'), IP)).status, (await ref.status(5)).status,
+    ], [400, 400, 400, 400, 400])
+    const kept = [...store.files.keys()].join('\n') + JSON.stringify([...store.files.values()])
+    eq('ref server: no secret and no IP address in anything kept', [kept.includes(secret('a')), kept.includes(secret('b')), kept.includes(IP), kept.includes('203.0.113')], [false, false, false, false])
+    eq('ref server: what is kept, by path', [...store.files.keys()].map((p) => p.replace(/[0-9a-f]{32}/, '<profile>').replace(code, '<code>')).sort(), ['ref/f/<profile>.json', `ref/m/${utcMonth(T)}.json`, 'ref/s/<code>.json'])
+  }
+
+  {
+    // The month's cap on joins: the next claim answers "off" until the month turns.
+    const { ref, at } = server({ monthJoins: 2 })
+    const code = codeOf(await ref.create(secret('a'), IP))
+    at(Date.UTC(2027, 0, 30))
+    const answers: { status: number; body: unknown }[] = []
+    for (const [i, f] of ['b', 'c', 'd'].entries()) answers.push(await ref.join(code, secret(f), `198.51.100.${i}`))
+    at(Date.UTC(2027, 1, 1, 0, 5))
+    const nextMonth = await ref.join(code, secret('d'), '198.51.100.9')
+    eq("ref server month: joins stop at the month's cap and start again the next month", [answers.map((a) => a.status), answers[2].body, nextMonth.status], [
+      [200, 200, 503], { ok: false, reason: 'off', full: true }, 200,
+    ])
+  }
+
+  {
+    // 13 friends reach their third day: 12 count for the link, and the 13th still gets their own 6 months.
+    const { ref, at } = server()
+    const code = codeOf(await ref.create(secret('a'), IP))
+    const friends = 'bcdefghijklmn'.split('')
+    for (const [i, f] of friends.entries()) {
+      at(T + i * H)
+      await ref.join(code, secret(f), `198.51.100.${i}`)
+    }
+    const answers: { status: number; body: unknown }[] = []
+    for (const [i, f] of friends.entries()) {
+      at(T + 20 * D + i * H)
+      answers.push(await ref.activate(code, secret(f), `198.51.100.${i}`))
+    }
+    const s = (await ref.status(secret('a'))).body as { joined: number; wins: number[]; until: number }
+    eq('ref server cap: 12 friends count for a link; the 13th still gets their own 6 months', [
+      answers.filter((a) => (a.body as { counted?: boolean }).counted === true).length, answers[12], s.joined, s.wins.length, s.until,
+    ], [12, { status: 200, body: { at: T + 20 * D + 12 * H, until: T + 20 * D + 12 * H + SPAN, counted: false } }, 13, 12, chainUntil(s.wins)])
+  }
+
+  {
+    // Two calls cross on a tally: the write that loses reads again and adds to the other; one that
+    // keeps losing gives up as busy (the extension tries again later).
+    const inner = memoryStore()
+    let crossings = 0
+    const racing = {
+      read: inner.read,
+      async write(pathname: string, data: unknown, o: WriteOpts = {}) {
+        if (pathname.startsWith('ref/s/') && o.etag !== undefined && crossings > 0) {
+          crossings--
+          await inner.write(pathname, { joined: 5, lastJoinAt: T - D, wins: [] })
+        }
+        return inner.write(pathname, data, o)
+      },
+    }
+    const { ref } = server({ store: racing })
+    const code = codeOf(await ref.create(secret('a'), IP))
+    crossings = 1
+    const crossed = await ref.join(code, secret('b'), IP)
+    const tally = inner.files.get(`ref/s/${code}.json`)?.data
+    crossings = 3
+    const busy = await ref.join(code, secret('c'), IP).then(() => false, (err: { busy?: boolean }) => err?.busy === true)
+    eq('ref server tally: a write that crosses another reads again and adds to it; one that keeps crossing is busy', [crossed.status, tally, busy], [200, { joined: 6, lastJoinAt: T, wins: [] }, true])
+  }
+
+  {
+    // A connection's calls a day, counted in memory: new links, joins, third days and status checks.
+    // The link check has no cap, and a refused call costs no Blob operation.
+    const { store, ref, at } = server()
+    const code = codeOf(await ref.create(secret('a'), '198.51.100.1'))
+    const made: number[] = []
+    for (let i = 0; i < IP_CAPS.new + 1; i++) made.push((await ref.create(secret(String.fromCharCode(98 + i)), IP)).status)
+    const elsewhere = (await ref.create(secret('x'), '198.51.100.99')).status
+    const joins: number[] = []
+    for (let i = 0; i < IP_CAPS.join + 1; i++) joins.push((await ref.join(code, secret(String.fromCharCode(65 + i)), '192.0.2.1')).status)
+    const OFFICE = '198.51.100.7'
+    const statuses: number[] = []
+    for (let i = 0; i < IP_CAPS.status; i++) statuses.push((await ref.status(secret(String.fromCharCode(97 + (i % 5))), OFFICE)).status)
+    const beforeRefused = { ...store.ops }
+    const refused = (await ref.status(secret('a'), OFFICE)).status
+    const refusedCost = delta(store, beforeRefused)
+    const otherAddress = (await ref.status(secret('a'), '198.51.100.8')).status
+    let validOk = 0
+    for (let i = 0; i < 100; i++) if (((await ref.valid(code)).body as { valid: boolean }).valid) validOk++
+    at(T + D)
+    const tomorrow = (await ref.create(secret('y'), IP)).status
+    const statusTomorrow = (await ref.status(secret('a'), OFFICE)).status
+    eq('ref server caps: 10 new links and 10 joins a day per connection, then 429 until the next UTC day', [
+      made.filter((x) => x === 200).length, made[IP_CAPS.new], elsewhere, joins.filter((x) => x === 200).length, joins[IP_CAPS.join], tomorrow,
+    ], [10, 429, 200, 10, 429, 200])
+    eq('ref server caps: 60 status checks a day per connection, the 61st refused at no Blob cost; another address and the next day are fine', [
+      IP_CAPS.status, statuses.filter((x) => x === 200).length, refused, refusedCost, otherAddress, statusTomorrow,
+    ], [60, 60, 429, { advanced: 0, simple: 0 }, 200, 200])
+    eq('ref server caps: none on the link check, and none kept in storage', [validOk, Object.keys(IP_CAPS), [...store.files.keys()].some((p) => !/^ref\/(s|f|m)\//.test(p))], [
+      100, ['new', 'join', 'activate', 'status'], false,
+    ])
+  }
+
+  {
+    // The connection a cap counts: an IPv4 address, or an IPv6 address's first 64 bits, so a machine
+    // that takes a new IPv6 address for every call is still one connection.
+    eq('ref server caps: IPv4 as is, IPv6 by its first 64 bits', [
+      ipKey('203.0.113.7'), ipKey('::ffff:203.0.113.7'), ipKey(''), ipKey(undefined),
+      ipKey('2001:0db8:0001:0002:0003:0004:0005:0006'), ipKey('2001:db8:1:2:aaaa::1'), ipKey('2001:DB8:1:2::'), ipKey('2001:db8:1:3::1'), ipKey('::1'), ipKey('2001:db8::'),
+    ], [
+      '203.0.113.7', '203.0.113.7', 'unknown', 'unknown',
+      '2001:db8:1:2::/64', '2001:db8:1:2::/64', '2001:db8:1:2::/64', '2001:db8:1:3::/64', '0:0:0:0::/64', '2001:db8:0:0::/64',
+    ])
+    const { ref } = server()
+    const hops: number[] = []
+    for (let i = 0; i <= IP_CAPS.status; i++) hops.push((await ref.status(secret('a'), `2001:db8:1:2:${(i + 1).toString(16)}::${i}`)).status)
+    const nextNetwork = (await ref.status(secret('a'), '2001:db8:1:3::1')).status
+    eq('ref server caps: hopping between addresses in one IPv6 /64 still counts as one connection', [hops.filter((x) => x === 200).length, hops[IP_CAPS.status], nextNetwork], [60, 429, 200])
+  }
+
+  {
+    // A simulated month against the Hobby plan's Blob allowance (2,000 advanced and 10,000 simple
+    // operations a month, shared with free AI tidy, /api/bye and /api/why; the budget here is 400
+    // and 3,000). 1,000 people have a link: 200 share it this month and, at the same pace, 226 did in
+    // the 35 days before (their checks run on into this month); 50 share again a week on, and 574
+    // never share.
+    // 50 friends join and 30 reach their third day, with the calls that go wrong: lost answers, a
+    // clock running 3 hours ahead, a second claim, and 150 visits to the page without a claim. The
+    // extension's own rules (refPlan) decide when each call goes out; only calls inside the month
+    // are counted.
+    const M0 = new Date(2027, 2, 1).getTime()
+    const M1 = new Date(2027, 3, 1).getTime()
+    let clock = M0 - 45 * D
+    const store = memoryStore(() => clock >= M0 && clock < M1)
+    const touched = new Set<string>()
+    const watched = new Proxy(store, {
+      get(target, key) {
+        touched.add(String(key))
+        return (target as unknown as Record<string | symbol, unknown>)[key]
+      },
+    })
+    const ref = createRef({ store: watched, hash: sha, mac: hmac('sim-salt'), now: () => clock })
+    const inMonth = (t: number) => t >= M0 && t < M1
+    const calls = { status: 0, statusBackground: 0, statusOpen: 0, joins: 0, activations: 0, early: 0, replays: 0, valid: 0, refused: 0 }
+    const perDay = new Map<string, number>() // status checks a profile made in a UTC day, inside the month or not
+
+    type Linker = { secret: string; ip: string; code: string; sharedAt: number | null; checkedAt: number; triedAt: number | null; calls: number }
+    const linkers: Linker[] = Array.from({ length: 1000 }, (_, i) => ({
+      secret: `L${String(i).padStart(4, '0')}`.padEnd(22, 'x'),
+      ip: `10.${i >> 8}.${i & 255}.1`,
+      code: '',
+      sharedAt: null,
+      checkedAt: 0,
+      triedAt: null,
+      calls: 0,
+    }))
+    const NOW = 200
+    const BEFORE = 226
+    const firstShare = (i: number) => (i < NOW ? M0 + Math.floor((i * 30 * 24) / NOW) * H : M0 - 35 * D + Math.floor(((i - NOW) * 35 * 24) / BEFORE) * H) + 10 * MIN
+    for (const [i, l] of linkers.entries()) {
+      const shares: number[] = []
+      const opens: number[] = []
+      const sharer = i < NOW + BEFORE
+      const made = sharer ? firstShare(i) - 2 * MIN : M0 - 31 * D + ((i * 104729) % (61 * 24)) * H
+      if (sharer) {
+        const s = firstShare(i)
+        shares.push(s)
+        if (i < 50) shares.push(s + (6 + (i % 5)) * D) // shares again a week on
+        if (i >= 50 && i < 70) shares.push(s + 10 * MIN) // a second tap on Copy
+        for (const t of shares) opens.push(t - MIN) // the section is open while sharing
+        if (i < NOW) opens.push(s + 2 * D + ((i * 13) % 48) * H, s + 9 * D + ((i * 29) % 48) * H)
+        else opens.push(M0 + ((i * 31) % (28 * 24)) * H)
+      } else {
+        opens.push(made + MIN) // made a link once, never shared it
+      }
+      const events: [number, 'make' | 'open' | 'share' | 'tab'][] = [[made, 'make']]
+      for (const t of shares) events.push([t, 'share'])
+      for (const t of opens) events.push([t, 'open'])
+      for (let day = 0; day < 76; day++) for (const h of [8, 13, 20]) events.push([M0 - 45 * D + day * D + h * H + (i % 50) * MIN, 'tab'])
+      events.sort((a, b) => a[0] - b[0] || (a[1] === 'make' ? -1 : b[1] === 'make' ? 1 : 0))
+      const ask = async (t: number, why: 'background' | 'open') => {
+        clock = t
+        const r = await ref.status(l.secret, l.ip)
+        l.calls++
+        const day = `${i}:${utcDay(t)}`
+        perDay.set(day, (perDay.get(day) ?? 0) + 1)
+        if (r.status === 429) calls.refused++
+        if (inMonth(t)) {
+          calls.status++
+          calls[why === 'open' ? 'statusOpen' : 'statusBackground']++
+        }
+        const s = r.status === 200 ? readStatus(r.body, t) : null
+        if (s) {
+          l.checkedAt = s.checkedAt
+          l.triedAt = null
+        } else l.triedAt = t
+      }
+      for (const [t, kind] of events) {
+        if (t >= M1) break
+        if (kind === 'make') {
+          clock = t
+          l.code = codeOf(await ref.create(l.secret, l.ip))
+        } else if (!l.code) continue
+        else if (kind === 'share') {
+          if (shareToNote(l.sharedAt, t)) l.sharedAt = t
+        } else if (kind === 'open') {
+          if (openCheckDue({ sharedAt: l.sharedAt, checkedAt: l.checkedAt, now: t, triedAt: l.triedAt })) await ask(t, 'open')
+        } else if (statusDue({ sharedAt: l.sharedAt, checkedAt: l.checkedAt, now: t, triedAt: l.triedAt })) await ask(t, 'background')
+      }
+    }
+
+    // The friends. Each lands on the page (a code check), and the service worker claims the link.
+    // Winners open Stackboard on 3 different days; the rest stop after 2.
+    type Friend = { secret: string; ip: string; code: string; joinAt: number; skew: number; tabs: number[]; dupJoin: boolean; lostAnswer: boolean }
+    const friends: Friend[] = Array.from({ length: 50 }, (_, j) => {
+      const winner = j < 30
+      const owner = linkers[NOW + ((j * 3) % BEFORE)]
+      const joinAt = winner ? new Date(2027, 2, 1 + Math.floor((j * 21) / 30), 10 + (j % 3) * 3, 15).getTime() : new Date(2027, 2, 5 + (j - 30), 12, 15).getTime()
+      const skew = winner && j % 5 === 3 ? 3 * H : 0
+      const tabs = winner
+        ? [joinAt + 5 * MIN, joinAt + D + 5 * MIN, ...(skew ? [joinAt + 46 * H] : []), joinAt + 48 * H + 5 * MIN, joinAt + 3 * D, joinAt + 4 * D]
+        : [joinAt + 5 * MIN, joinAt + D + 5 * MIN]
+      return { secret: `F${String(j).padStart(3, '0')}`.padEnd(22, 'y'), ip: `172.16.${j}.1`, code: owner.code, joinAt, skew, tabs, dupJoin: j % 5 === 2, lostAnswer: winner && j % 5 === 1 }
+    })
+    let wins = 0
+    const answers: number[] = []
+    for (const [j, fr] of friends.entries()) {
+      clock = fr.joinAt - 2 * MIN
+      if (((await ref.valid(fr.code)).body as { valid: boolean }).valid) calls.valid++
+      clock = fr.joinAt
+      const joined = await ref.join(fr.code, fr.secret, fr.ip)
+      calls.joins++
+      if (fr.dupJoin) {
+        // The answer got lost: the page is opened again and claims again.
+        clock = fr.joinAt + 2 * MIN
+        answers.push((await ref.join(fr.code, fr.secret, fr.ip)).status)
+      }
+      if (j >= 40 && j < 45) {
+        // A second friend's link a day later: one claim per profile.
+        clock = fr.joinAt + D
+        answers.push((await ref.join(friends[j - 40].code, fr.secret, fr.ip)).status)
+      }
+      if (joined.status !== 200) continue
+      let me: RefFriend = { code: fr.code, name: '', at: serverTime((joined.body as { at: number }).at, fr.joinAt + fr.skew) }
+      let days: RefDays = readDays(undefined)
+      let triedAt: number | null = null
+      let lost = false
+      for (const t of fr.tabs) {
+        const local = t + fr.skew
+        if (me.wonAt) break
+        const today = dayToNote({ friend: me, days, now: local })
+        if (today) days = { ...days, days: [...days.days, today].sort() }
+        if (!activateDue({ friend: me, days, now: local, triedAt })) continue
+        clock = t
+        const r = await ref.activate(me.code, fr.secret, fr.ip)
+        const at = (r.body as { at?: unknown }).at
+        if (r.status === 200 && fr.lostAnswer && !lost) {
+          // The answer never reached the extension, so it asks again on a new tab an hour or more on.
+          lost = true
+          triedAt = local
+          continue
+        }
+        if (r.status === 425) calls.early++
+        if (r.status === 200 && typeof at === 'number') {
+          if (lost) calls.replays++
+          me = { ...me, wonAt: serverTime(at, local) }
+          days = { ...days, settledAt: local }
+          wins++
+        } else if (r.status === 0 || r.status >= 500 || r.status === 425 || r.status === 429) triedAt = local
+        else days = { ...days, settledAt: local }
+      }
+    }
+    // 150 visits to an invite page that end without a claim (no install, or a link someone mistyped).
+    for (let k = 0; k < 150; k++) {
+      clock = M0 + k * 4 * H
+      const c = k % 3 ? linkers[k].code : `${linkers[k].code.slice(0, 7)}${linkers[k].code[7] === '0' ? '1' : '0'}`
+      await ref.valid(c)
+      calls.valid++
+    }
+
+    const sharers = linkers.slice(0, NOW + BEFORE)
+    const quiet = linkers.slice(NOW + BEFORE)
+    const counted = { ...store.ops }
+    console.log(
+      `      simulated month: ${counted.advanced} advanced operations (budget 400) and ${counted.simple} simple (budget 3,000); ` +
+        `${calls.status} status checks (${calls.statusBackground} on new tabs, ${calls.statusOpen} on opening the section), ${calls.joins} joins, ${wins} third days, ` +
+        `${calls.early} early, ${calls.replays} repeated after a lost answer, ${answers.length} second claims, ${calls.valid} code checks at no cost`,
+    )
+    eq('ref budget: the simulated month stays within 400 advanced and 3,000 simple operations', [counted.advanced <= 400, counted.simple <= 3000], [true, true])
+    eq('ref budget: 50 joins and 30 third days (6 early by the clock, 6 asked again), second claims answered from the claim', [
+      calls.joins, wins, calls.early, calls.replays, answers.filter((s) => s === 200).length, answers.filter((s) => s === 409).length,
+    ], [50, 30, 6, 6, 10, 5])
+    eq('ref budget: writes are joins (3 each) and third days (2 each); nothing lists', [counted.advanced, [...touched].filter((k) => k !== 'read' && k !== 'write')], [50 * 3 + 30 * 2, []])
+    eq('ref budget: a link never shared is never checked; a shared one is, at most 6 times a share plus the section opens', [
+      quiet.reduce((n, l) => n + l.calls, 0),
+      sharers.filter((_, i) => firstShare(i) < M1 - 2 * D).every((l) => l.calls >= 1),
+      Math.max(...sharers.map((l) => l.calls)) <= 2 * 6 + 4,
+    ], [0, true, true])
+    // The status cap counts a connection's checks a day. Each profile here has its own address, so
+    // its busiest day shows how many profiles could share one before any check is refused.
+    const busiest = Math.max(...perDay.values())
+    console.log(`      busiest profile: ${busiest} status checks in a UTC day (cap ${IP_CAPS.status} a connection), ${calls.refused} refused`)
+    eq('ref budget: no status check refused, and even the busiest day leaves room for 10 such profiles behind one address', [calls.refused, busiest * 10 <= IP_CAPS.status], [0, true])
+  }
+
+  // The words: no dashes or dots between words, no "X, not Y", nothing about ratings, reviews or
+  // contests, the friend's words never promise AI tidy (it needs a paid key), and "settled in" is gone.
+  const friendWords = [
+    giftWaitTitle('Sam'), giftWaitLine(1, true), giftWaitLine(2, false), giftWaitLine(3, false), giftDayLabel(2),
+    giftWonTitle({ name: 'Sam', until: julyEnd, banked: false }), giftWonTitle({ name: 'Sam', until: julyEnd, banked: true }), GIFT_WON_LINE,
+    SHARE_TEXT, SHARE_SUBJECT, ...FRIEND_GETS.flatMap((f) => [f.title, f.line]), REF_COPY.headline, ...REF_COPY.steps, REF_COPY.askLine,
+  ]
+  const words = [
+    ...Object.values(REF_COPY).flat(),
+    ...friendWords,
+    refPlanLine(julyEnd),
+    winTitle({ count: 1, until: julyEnd, banked: false, lifetime: false, more: false }),
+    winTitle({ count: 1, until: julyEnd, banked: false, lifetime: false, more: true }),
+    winTitle({ count: 2, until: julyEnd, banked: true, lifetime: false, more: false }),
+    winTitle({ count: 1, until: julyEnd, banked: false, lifetime: true, more: false }),
+  ]
+  eq('referral copy: no em dashes or middle dots', words.filter((w) => [0x2014, 0x2013, 0xb7].some((c) => w.includes(String.fromCharCode(c)))), [])
+  eq('referral copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
+  eq('referral copy: nothing tied to ratings, reviews, contests or giveaways', words.filter((w) => /\b(rat(e|ing)|reviews?|stars?|contest|giveaway|sweepstake|win a)\b/i.test(w)), [])
+  eq("referral copy: the friend's words never promise AI", friendWords.filter((w) => /\bAI\b/.test(w)), [])
+  eq('referral copy: "settled in" is gone', words.filter((w) => /settle/i.test(w)), [])
+  eq('referral copy: the terms state the cap and the 3 days', [REF_COPY.terms.includes('for up to 12 friends (6 years)'), REF_COPY.terms.includes('on 3 different days within 30 days')], [true, true])
+  eq('referral copy: the three steps', REF_COPY.steps, ['Share your link', 'Your friend uses Stackboard on 3 different days', 'You both get 6 months of Pro'])
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS')
 process.exit(fails ? 1 : 0)

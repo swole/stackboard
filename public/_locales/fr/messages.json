@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Votre nouvel onglet en tableau de favoris : accès rapide, espaces et recherche, enregistrés dans les favoris Chrome. Sans compte.",
+    "message": "Votre nouvel onglet en tableau de favoris : accès rapide, espaces et recherche, dans les favoris Chrome. Import d'Arc. Sans compte.",
     "description": "Store summary, 132 characters at most"
   }
 }

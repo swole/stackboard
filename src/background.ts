@@ -3,6 +3,7 @@ import { uninstallUrl } from './lib/uninstall'
 import { PRO_VERSION, REVERSE_TRIAL, compareVersions, reverseTrialOnInstall } from './lib/proPlan'
 import { onShareMessage } from './lib/shareWorker'
 import { onProMessage } from './lib/proHandoff'
+import { onRefMessage, reloadRefPages } from './lib/refHandoff'
 import { readTree } from './lib/bookmarks'
 import { readCompany, readLocks, watchCompany } from './lib/company'
 import { goEntries, goSuggestions, looksLikeUrl, rankGo, searchDisposition, type GoEntry } from './lib/goLinks'
@@ -112,6 +113,9 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
   const now = Date.now()
   void chrome.storage.local.set({ [FRESH_KEY]: now, [REVEAL_KEY]: now }).then(() => chrome.tabs.create({}))
   void startReverseTrial().catch(() => {})
+  // Give Pro, get Pro: a friend's invite page, still open from before the install, loads again and
+  // can now hand its code over (lib/refHandoff.ts).
+  void reloadRefPages().catch(() => {})
 })
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -160,6 +164,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 chrome.runtime.onMessageExternal.addListener(onShareMessage)
 // The thanks page after a Pro purchase hands the buyer's key over (lib/proHandoff.ts).
 chrome.runtime.onMessageExternal.addListener(onProMessage)
+// Give Pro, get Pro: getstackboard.com/r/<code> hands a friend's code over (lib/refHandoff.ts).
+chrome.runtime.onMessageExternal.addListener(onRefMessage)
 // Auto-archive (0.7.0): needs to know when each tab was left, because Chrome's lastAccessed only
 //    moves when a tab comes on screen (lib/tabSeen.ts). Session storage, this computer only, and
 //    since 0.8.0 only while auto-archive is on: for everyone else a tab switch writes nothing.

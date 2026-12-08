@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Tab baru Anda jadi papan bookmark: speed dial, ruang, dan pencarian, tersimpan sebagai bookmark Chrome. Tersinkron, tanpa akun.",
+    "message": "Tab baru Anda jadi papan bookmark: speed dial, ruang, dan pencarian, tersimpan sebagai bookmark Chrome. Impor dari Arc, tanpa akun.",
     "description": "Store summary, 132 characters at most"
   }
 }

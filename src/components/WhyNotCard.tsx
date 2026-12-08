@@ -19,6 +19,7 @@ import { prefs } from '../lib/prefs'
 import { openCheckout, usePro } from '../lib/pro'
 import { sendWhyAnswer } from '../lib/whyNot'
 import { CornerCard, PRIMARY } from './CornerCard'
+import { RefNudge } from './ReferralCards'
 import { TextInput } from './modals/Modal'
 
 /** The answers: small outlined buttons that wrap inside the card. */
@@ -32,7 +33,7 @@ const CHOICE = 'rounded-full border px-2.5 py-1 text-xs hover:border-accent-line
  * on screen. Once per checkout, answered or not, and on three checkouts at most. Only a picked answer
  * leaves the device (lib/whyNot.ts); the close button sends nothing. 0.9.4: The price, while the
  * founding price lasts, brings the founding offer on Pro for life (whyNotOffersPrice), and the card
- * waits for them.
+ * waits for them. Give Pro, get Pro: one line at the bottom offers Pro free for a friend's 6 months.
  */
 export function WhyNotCard({ welcoming }: { welcoming: boolean }) {
   const loaded = useStackableStore((s) => !!s.tree)
@@ -196,6 +197,7 @@ export function WhyNotCard({ welcoming }: { welcoming: boolean }) {
           )}
         </>
       )}
+      <RefNudge onOpen={close} />
     </CornerCard>
   )
 }

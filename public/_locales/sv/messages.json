@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Din nya flik som en tavla med bokmärken: snabbval, ytor och sök, sparat som Chrome-bokmärken. Synkas, inget konto.",
+    "message": "Din nya flik som en tavla med bokmärken: snabbval, ytor och sök, sparat som Chrome-bokmärken. Import från Arc, inget konto.",
     "description": "Store summary, 132 characters at most"
   }
 }

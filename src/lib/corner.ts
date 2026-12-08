@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { claimable, type CornerCard } from './nudgePlan'
+import { prefs } from './prefs'
+import { localDay, noteCornerDay } from './refPlan'
 import type { CompanyLocks } from './types'
 
 // The bottom-right corner of a new tab (0.9.0): the what's-new notes, the trial-end recap, the
@@ -12,6 +14,9 @@ import type { CompanyLocks } from './types'
 // answer (company.ts readLocksSettled, set here by the board's refresh), however long managed storage
 // takes. The board's first paint can go ahead without it after 1.5 s; a nudge can't: until it's in,
 // `locks` is null, the cards and the rating ask wait, and nothing can claim the corner.
+//
+// Give Pro, get Pro: each card that takes the corner, and the rating ask, is noted for the day on
+// this computer (prefs.cornerDay), because the ask to share keeps off a day something else showed.
 
 export type MomentKind = 'stash' | 'bankruptcy'
 
@@ -40,13 +45,17 @@ export const useCorner = create<Corner>((set, get) => ({
   claim: (card) => {
     // Not before the policy has answered: a card deciding without it could miss a lock.
     if (!get().locks || !claimable(get().holder, card)) return false
+    if (get().holder !== card) noteDay(card)
     set({ holder: card })
     return true
   },
   release: (card) => {
     if (get().holder === card) set({ holder: null })
   },
-  setRatingOpen: (open) => set({ ratingOpen: open }),
+  setRatingOpen: (open) => {
+    if (open) noteDay('rating')
+    set({ ratingOpen: open })
+  },
   requestMoment: (kind) => set({ moment: { kind, at: Date.now() } }),
   clearMoment: () => set({ moment: null }),
   settle: (locks) => {
@@ -56,6 +65,12 @@ export const useCorner = create<Corner>((set, get) => ({
     set({ locks })
   },
 }))
+
+/** Today's record of what showed here (prefs.cornerDay). */
+function noteDay(card: CornerCard | 'rating'): void {
+  const next = noteCornerDay(prefs.cornerDay(), localDay(Date.now()), card)
+  if (next) prefs.setCornerDay(next)
+}
 
 /**
  * A dialog is up (0.9.6): a modal, the command bar, a shared stack to add, Tidy's notice or preview,

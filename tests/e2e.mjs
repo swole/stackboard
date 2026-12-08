@@ -3520,6 +3520,10 @@ try {
       JSON.stringify({ stops1, day1, order1 }),
     )
     await t1.screenshot({ path: path.join(SHOTS, '094-recap-stops.png') })
+    // Give Pro, get Pro: one line under the buttons offers Pro free through a friend.
+    const nudge1 = await t1.evaluate(() => document.querySelector('[data-trial-end] [data-ref-nudge]')?.textContent.trim() ?? null)
+    check('trial recap: one line under the buttons offers Pro free through a friend', nudge1 === 'Or get Pro free: give a friend 6 months, get 6 months.', String(nudge1))
+    await t1.screenshot({ path: path.join(SHOTS, 'ref-trial-end-line.png') })
     await t1.close()
     const t2 = await openNtp()
     const second = await until(t2, () => !!document.querySelector('[data-trial-end]'))
@@ -3543,6 +3547,19 @@ try {
     const t5 = await openNtp()
     check('trial recap: Not now retires it', retired === '-1' && (await none(t5, '[data-trial-end]')), String(retired))
     await t5.close()
+
+    // Give Pro, get Pro: that line answers the card and opens Settings at the section.
+    await setup({ trialStartedAt: Date.now() - 13 * D, ls: { 'stackable:trialEnding': '0' } })
+    const tn = await openNtp()
+    await until(tn, () => !!document.querySelector('[data-trial-end] [data-ref-nudge]'))
+    await tn.evaluate(() => document.querySelector('[data-trial-end] [data-ref-nudge]')?.click())
+    const nudged = await until(tn, () => {
+      const r = document.querySelector('[role=dialog] [data-referral]')?.getBoundingClientRect()
+      return !!r && r.top >= 0 && r.top < innerHeight * 0.6 && !document.querySelector('[data-trial-end]')
+    })
+    const nudgeMark = await control.evaluate(() => localStorage.getItem('stackable:trialEnding'))
+    check('trial recap: Or get Pro free answers the card and opens Settings at Give Pro, get Pro', nudged && nudgeMark === '-1', JSON.stringify({ nudged, nudgeMark }))
+    await tn.close()
 
     // Keep Pro opens the checkout (caught before it opens) and remembers it, like Get Pro in Settings.
     await setup({ trialStartedAt: Date.now() - 13 * D, ls: { 'stackable:trialEnding': '0' } })
@@ -4115,10 +4132,16 @@ try {
       JSON.stringify(c1),
     )
     await w1.screenshot({ path: path.join(SHOTS, '093-why-not.png') })
+    // Give Pro, get Pro: one line at the foot of the card offers Pro free through a friend.
+    const whyNudge = () => w1.evaluate(() => document.querySelector('[data-why-not] [data-ref-nudge]')?.textContent.trim() ?? null)
+    const nudgeAsk = await whyNudge()
+    await w1.screenshot({ path: path.join(SHOTS, 'ref-why-not-line.png') })
     const marked1 = await control.evaluate(() => ({ at: localStorage.getItem('stackable:whyNotAt'), asked: localStorage.getItem('stackable:whyNotAsked'), sent: localStorage.getItem('stackable:whyLast') }))
     check('why not: asking marks that checkout on this computer and counts it, and sends nothing yet', marked1.at === String(at1) && marked1.asked === '1' && marked1.sent === null, JSON.stringify({ marked1, at1 }))
     await pick(w1, 'looking')
     const thanks1 = await thanked(w1)
+    const nudgeThanks = await whyNudge()
+    check('why not: one line offers Pro free through a friend, with the question and with the thanks', nudgeAsk === 'Or get Pro free: give a friend 6 months, get 6 months.' && nudgeThanks === nudgeAsk, JSON.stringify({ nudgeAsk, nudgeThanks }))
     const t1 = Date.now()
     const got1 = await sent()
     check(
@@ -7465,6 +7488,741 @@ try {
       for (const [k, v] of Object.entries(w.ls)) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)
     }, was, seeded, LOCAL, SYNC)
     await sleep(400)
+  }
+
+  // ---------- Give Pro, get Pro (referrals) ----------
+  // Settings makes a link to share (getstackboard.com/r/<code>). A friend new to Stackboard opens it:
+  // the page checks the code and hands it to the service worker, which claims it, and Pro is on with
+  // the free trial. Day 1 and day 2 say how many days are left; on the third day (48 hours at least)
+  // the server's answer starts the friend's 6 months, and the person who shared hears at their next
+  // check, which runs only once the link went out: at the first new tab 1, 3, 7, 14, 21 and 35 days
+  // after it was shared, and when the section opens, at most hourly. From day 10 a corner card asks
+  // to share. The referral API is stubbed in every page and in the service worker, so nothing leaves
+  // the browser; the landing page is served from the site folder on its real origin
+  // (STACKABLE_SITE); the days run on each page's own clock. The cards react to sync changes on every
+  // open board, so the other boards close and the control page waits on popup.html meanwhile. The
+  // rules and the Blob budget are unit-tested (src/lib/refPlan.ts, site/api/_lib/ref.js).
+  {
+    const until = async (page, fn, arg, ms = 8000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const D = 24 * 60 * 60 * 1000
+    const H = 60 * 60 * 1000
+    const SPAN = 183 * D
+    const CODE = 'k7m2p9qr' // this profile's own link
+    const GIFT = 'h4x8tz2w' // a friend's link this profile claims
+    const LINK = `https://getstackboard.com/r/${CODE}`
+    const SECRET = 'e2eReferrerSecret00000'
+    const STORE = 'https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma?utm_source=referral&utm_campaign=give-get'
+    const TEXT = "I keep my bookmarks on my new tab with Stackboard. Here's 6 months of Pro on me:"
+    const SUBJECT = '6 months of Stackboard Pro, on me'
+    const SITE = process.env.STACKABLE_SITE || path.resolve(process.env.STACKABLE_DIST ?? path.resolve(ROOT, '../dist'), '..', 'site')
+    const LANDING = path.join(SITE, 'r', 'index.html')
+    const TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webp': 'image/webp' }
+    const SYNC = ['refSecret', 'refFriend', 'refDays', 'refStatus', 'refShared', 'refPaid', 'refSeen', 'proTrial', 'proKey', 'proSub', 'proEarly', 'proEarlyTodo']
+    const LOCAL = ['refTry', 'proLicense', 'proCheckout', 'whatsNew080', 'whatsNew090', 'whatsNew097', 'stackable:managedOverride']
+    const LS = ['stackable:cornerDay', 'stackable:refAsk', 'stackable:opens', 'stackable:firstSeen', 'stackable:rating', 'stackable:managedOverride', 'stackable:wrapped2026', 'stackable:foundingNote', 'stackable:trialEnding', 'stackable:trialEnded', 'stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090', 'stackable:whatsNew097']
+    const TILES = ['Auto-archive', 'Daily snapshots', 'Clean up', 'To-do lists', 'More looks', 'Jump anywhere']
+    const e = encodeURIComponent
+    // Each app's share page, as the section should link it.
+    const shareWant = (link) => ({
+      email: `_blank mailto:?subject=${e(SUBJECT)}&body=${e(`${TEXT} ${link}`)}`,
+      whatsapp: `_blank https://wa.me/?text=${e(`${TEXT} ${link}`)}`,
+      x: `_blank https://x.com/intent/post?text=${e(TEXT)}&url=${e(link)}`,
+      linkedin: `_blank https://www.linkedin.com/sharing/share-offsite/?url=${e(link)}`,
+      telegram: `_blank https://t.me/share/url?url=${e(link)}&text=${e(TEXT)}`,
+    })
+    // The server's status answer, and the link as the extension keeps it (checkedAt 0: not asked yet).
+    const statusBody = (p = {}) => ({ code: CODE, joined: 0, wins: [], until: null, ...p })
+    const keptStatus = (p = {}) => ({ code: CODE, joined: 0, wins: [], checkedAt: 0, ...p })
+    const ok = (body) => ({ status: 200, body })
+    const was = await control.evaluate(async (ls, lk, sk) => ({
+      sync: await chrome.storage.sync.get(sk),
+      local: await chrome.storage.local.get(lk),
+      ls: Object.fromEntries(ls.map((k) => [k, localStorage.getItem(k)])),
+    }), LS, LOCAL, SYNC)
+    const pages = []
+
+    // A quiet board with nothing else due in the corner (the what's-new notes, the rating ask, the
+    // December note and the year card are done). `firstSeen`: this computer's first new tab (2 days
+    // ago unless said); `opens`: new tabs so far; `sync`: what else sync holds; `lock`: a company
+    // policy lock, for the pages (localStorage) and the service worker (storage.local).
+    const setup = (s = {}) => control.evaluate(async (s, lk, sk) => {
+      await chrome.storage.local.remove(lk)
+      await chrome.storage.sync.remove(sk)
+      for (const k of ['stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090', 'stackable:whatsNew097']) localStorage.setItem(k, '-1')
+      localStorage.setItem('stackable:rating', 'dismissed')
+      localStorage.setItem('stackable:foundingNote', 'last-days')
+      localStorage.setItem('stackable:wrapped2026', JSON.stringify({ shown: 0, retired: true }))
+      localStorage.setItem('stackable:opens', String(s.opens ?? 10))
+      localStorage.setItem('stackable:firstSeen', String(s.firstSeen ?? Date.now() - 2 * 864e5))
+      for (const k of ['stackable:cornerDay', 'stackable:refAsk', 'stackable:managedOverride', 'stackable:trialEnding', 'stackable:trialEnded']) localStorage.removeItem(k)
+      if (s.lock) {
+        const j = JSON.stringify({ lock: s.lock })
+        localStorage.setItem('stackable:managedOverride', j)
+        await chrome.storage.local.set({ 'stackable:managedOverride': j })
+      }
+      if (s.sync) await chrome.storage.sync.set(s.sync)
+    }, s, LOCAL, SYNC)
+    const syncGet = (keys) => control.evaluate((k) => chrome.storage.sync.get(k), keys)
+
+    // A new tab whose clock reads `at` (the real clock when null), with the referral API answering
+    // from `answers` by action ({ status, body }; a body with at: 'now' answers the page's own time,
+    // and that plus `span` as until); every call is kept in window.__refCalls.
+    const openAt = async (at, answers = {}) => {
+      const p = await browser.newPage()
+      pages.push(p)
+      await p.setViewport({ width: 1400, height: 900 })
+      p.on('pageerror', (err) => errors.push(`referral: ${err.message}`))
+      await p.evaluateOnNewDocument((at, answers) => {
+        if (at) {
+          const real = Date.now.bind(Date)
+          const shift = at - real()
+          Date.now = () => real() + shift
+        }
+        window.__refCalls = []
+        const realFetch = window.fetch.bind(window)
+        window.fetch = async (input, init = {}) => {
+          const url = typeof input === 'string' ? input : input.url
+          if (!url.startsWith('https://getstackboard.com/api/ref')) return realFetch(input, init)
+          const body = JSON.parse(init.body || '{}')
+          window.__refCalls.push(body)
+          const a = answers[body.action] ?? { status: 503, body: { ok: false, reason: 'off' } }
+          let out = a.body
+          if (out && out.at === 'now') {
+            const t = Date.now()
+            out = { at: t, until: t + out.span, counted: out.counted }
+          }
+          return new Response(JSON.stringify(out), { status: a.status, headers: { 'Content-Type': 'application/json' } })
+        }
+      }, at, answers)
+      await p.goto(NTP, { waitUntil: 'load' })
+      await p.bringToFront()
+      await p.waitForFunction(() => !!document.querySelector('main h1'), { timeout: 10000 })
+      return p
+    }
+    const none = async (p, sel, ms = 6000) => {
+      await sleep(ms)
+      return p.evaluate((s) => !document.querySelector(s), sel)
+    }
+    const statusCalls = (p) => p.evaluate(() => window.__refCalls.filter((c) => c.action === 'status').length)
+    const dayIn = (p, t) => p.evaluate((t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), t)
+    const openSettings = async (p) => {
+      await p.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Settings')?.click())
+      return until(p, () => !!document.querySelector('[role=dialog] [data-keys]'))
+    }
+    // Settings is open at Give Pro, get Pro (its top in the upper part of the window), showing `link`.
+    const atSection = (p, link) => until(p, (l) => {
+      const s = document.querySelector('[role=dialog] [data-referral]')
+      if (!s || document.querySelector('[data-ref-link]')?.value !== l) return false
+      const r = s.getBoundingClientRect()
+      return r.top >= 0 && r.top < innerHeight * 0.6
+    }, link, 10000)
+    const progress = (p) => p.evaluate(() => ({
+      joined: document.querySelector('[data-ref-joined]')?.textContent.trim() ?? null,
+      counted: document.querySelector('[data-ref-counted]')?.textContent.trim() ?? null,
+      until: document.querySelector('[data-ref-until]')?.textContent.trim() ?? null,
+    }))
+    const card = (p, sel) => p.evaluate((sel) => {
+      const c = document.querySelector(sel)
+      return c
+        ? {
+            kind: c.getAttribute('data-ref-gift'),
+            title: c.querySelector('h3')?.textContent.trim() ?? null,
+            day: c.querySelector('[data-ref-gift-day]')?.getAttribute('data-ref-gift-day') ?? null,
+            label: c.querySelector('[data-ref-gift-day]')?.textContent.trim() ?? null,
+            line: c.querySelector('p')?.textContent.trim() ?? null,
+          }
+        : null
+    }, sel)
+
+    // The service worker: woken if asleep, its join call answering `mode` ('joined': now; else the
+    // server's refusal). Its calls are kept in self.__refCalls.
+    const swTarget = () => browser.targets().find((t) => t.type() === 'service_worker' && t.url().startsWith(`chrome-extension://${extId}/`))
+    const worker = async () => {
+      if (!swTarget()) await control.evaluate(() => chrome.runtime.sendMessage({ type: 'e2e-wake' }).catch(() => null))
+      const t = swTarget() ?? (await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().startsWith(`chrome-extension://${extId}/`), { timeout: 10000 }))
+      return t.worker()
+    }
+    const stubWorker = async (mode = 'joined') => {
+      const sw = await worker()
+      await sw.evaluate((mode) => {
+        self.__refCalls = self.__refCalls ?? []
+        self.__realFetch = self.__realFetch ?? self.fetch
+        self.fetch = async (input, init = {}) => {
+          const url = typeof input === 'string' ? input : input.url
+          if (!url.startsWith('https://getstackboard.com/api/ref')) return self.__realFetch(input, init)
+          self.__refCalls.push(JSON.parse(init.body || '{}'))
+          const [status, body] = mode === 'joined' ? [200, { at: Date.now() }] : [{ invalid: 404, own: 403, claimed: 409 }[mode] ?? 500, { ok: false, reason: mode }]
+          return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+        }
+      }, mode)
+    }
+    const workerCalls = async () => (await worker()).evaluate(() => self.__refCalls ?? [])
+
+    // getstackboard.com/r/<code> from the site folder on its real origin, its code check answering
+    // `valid`; window.__STACKBOARD_EXT_ID points the page at this unpacked build (or, with `extId`, at
+    // an extension that isn't there: the page before Stackboard is added). `ua` and `meta` play another
+    // browser, `noChrome` one without window.chrome (Firefox, Safari) and `touch` the touch points of
+    // its screen. The share sheet (`share`:
+    // 'reject' as when it's closed, 'missing' where there's none) and the clipboard keep what they're
+    // given in window.__shared and window.__copied.
+    const openLanding = async (url, valid = true, opts = {}) => {
+      const p = await browser.newPage()
+      pages.push(p)
+      if (opts.ua) await p.setUserAgent({ userAgent: opts.ua, ...(opts.meta ? { userAgentMetadata: opts.meta } : {}) })
+      await p.setViewport(opts.viewport ?? { width: 1100, height: 900 })
+      p.on('pageerror', (err) => errors.push(`referral page: ${err.message}`))
+      p.checked = []
+      await p.evaluateOnNewDocument((id, o) => {
+        window.__STACKBOARD_EXT_ID = id
+        window.__shared = []
+        window.__copied = []
+        if (o.noChrome) {
+          try {
+            delete window.chrome
+          } catch {}
+          if (window.chrome) Object.defineProperty(window, 'chrome', { value: undefined, configurable: true, writable: true })
+          Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true })
+        }
+        if (o.touch) Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => o.touch, configurable: true })
+        const share = async (d) => {
+          window.__shared.push(d)
+          if (o.share === 'reject') throw new DOMException('Share canceled', 'AbortError')
+        }
+        Object.defineProperty(Navigator.prototype, 'share', { value: o.share === 'missing' ? undefined : share, configurable: true, writable: true })
+        const clip = { writeText: async (t) => void window.__copied.push(t) } // headless has no real clipboard
+        Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => clip, configurable: true })
+      }, opts.extId ?? extId, { noChrome: !!opts.noChrome, touch: opts.touch ?? 0, share: opts.share ?? 'resolve' })
+      await p.setRequestInterception(true)
+      p.on('request', (req) => {
+        const u = new URL(req.url())
+        if (u.origin !== 'https://getstackboard.com') return req.continue()
+        if (/^\/r\/[^/]+\/?$/.test(u.pathname)) return req.respond({ status: 200, contentType: 'text/html', body: fs.readFileSync(LANDING) })
+        if (u.pathname === '/api/ref' && req.method() === 'GET') {
+          p.checked.push(u.searchParams.get('code'))
+          return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ valid }) })
+        }
+        const file = path.join(SITE, ...u.pathname.split('/').filter(Boolean))
+        if (u.pathname.startsWith('/assets/') && fs.existsSync(file)) return req.respond({ status: 200, contentType: TYPES[path.extname(file)] ?? 'application/octet-stream', body: fs.readFileSync(file) })
+        return req.respond({ status: 404, body: 'not found' })
+      })
+      await p.goto(url, { waitUntil: 'load' })
+      await p.bringToFront()
+      return p
+    }
+    const landed = async (p) => {
+      await until(p, () => !!document.getElementById('result')?.dataset.result, null, 25000)
+      return p.evaluate(() => ({
+        result: document.getElementById('result')?.dataset.result ?? null,
+        text: document.getElementById('result')?.textContent.trim() ?? '',
+        title: document.getElementById('title')?.textContent.trim() ?? '',
+        store: document.getElementById('store')?.href ?? null,
+        storeShown: !document.getElementById('get')?.classList.contains('hidden'),
+      }))
+    }
+    // A landing page for `code` that's done; `sent`: join calls the service worker made meanwhile.
+    const handOff = async (code, valid = true) => {
+      await sleep(2100) // the service worker takes one claim every 2 seconds
+      await stubWorker('joined')
+      const before = (await workerCalls()).length
+      const p = await openLanding(`https://getstackboard.com/r/${code}`, valid)
+      const r = await landed(p)
+      await p.close()
+      return { ...r, sent: (await workerCalls()).length - before }
+    }
+
+    try {
+      // Only one board at a time from here on.
+      for (const pg of await browser.pages()) {
+        if (pg !== control && (pg.url().startsWith(NTP) || pg.url().startsWith('chrome://newtab'))) await pg.close().catch(() => {})
+      }
+      await control.goto(`chrome-extension://${extId}/popup.html`, { waitUntil: 'load' })
+
+      // 0. No new permission, no host access, and the one site that may talk to Stackboard.
+      const mf = await control.evaluate(() => chrome.runtime.getManifest())
+      check(
+        'referral: no new permissions or host access, and only getstackboard.com may talk to Stackboard',
+        JSON.stringify(mf.permissions) === JSON.stringify(PERMISSIONS) && !mf.host_permissions && !mf.optional_permissions && !mf.optional_host_permissions && JSON.stringify(mf.externally_connectable?.matches) === JSON.stringify(['https://getstackboard.com/*']),
+        JSON.stringify({ permissions: mf.permissions, ext: mf.externally_connectable }),
+      )
+
+      // 1. Settings: the section after Stackboard Pro; Get my link, the share buttons, a first name, Copy.
+      await setup()
+      const fresh = { new: ok({ code: CODE }), status: ok(statusBody()) }
+      const s1 = await openAt(null, fresh)
+      await openSettings(s1)
+      const sec = await s1.evaluate(() => {
+        const s = document.querySelector('[role=dialog] [data-referral]')
+        const pro = document.querySelector('[data-pro]')
+        return s
+          ? {
+              headline: s.querySelector('[data-ref-headline]')?.textContent.trim() ?? '',
+              steps: [...s.querySelectorAll('[data-ref-steps] li')].map((li) => li.textContent.trim()),
+              button: s.querySelector('[data-ref-get]')?.textContent.trim() ?? '',
+              tiles: [...s.querySelectorAll('[data-ref-grid] li')].map((li) => li.querySelector('span')?.textContent.trim() ?? ''),
+              terms: s.querySelector('[data-ref-terms]')?.textContent.trim() ?? '',
+              afterPro: !!pro && !!(pro.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING),
+            }
+          : null
+      })
+      check(
+        'referral: Settings has Give Pro, get Pro after Stackboard Pro, with three steps, what a friend gets and the terms',
+        !!sec && sec.afterPro && sec.headline === 'Give 6 months of Pro. Get 6 months for every friend.' && sec.button === 'Get my link' &&
+          JSON.stringify(sec.steps) === JSON.stringify(['1Share your link', '2Your friend uses Stackboard on 3 different days', '3You both get 6 months of Pro']) &&
+          JSON.stringify(sec.tiles) === JSON.stringify(TILES) &&
+          sec.terms.includes('on 3 different days within 30 days') && sec.terms.includes('for up to 12 friends (6 years)'),
+        JSON.stringify(sec),
+      )
+      await s1.evaluate(() => document.querySelector('[data-ref-get]')?.click())
+      const linked = await until(s1, (l) => document.querySelector('[data-ref-link]')?.value === l, LINK)
+      const kept = await syncGet(['refSecret', 'refStatus', 'refShared'])
+      const calls1 = await s1.evaluate(() => window.__refCalls)
+      check(
+        'referral: Get my link shows getstackboard.com/r/<code>, kept for the whole Chrome profile, not shared yet',
+        linked && /^[A-Za-z0-9_-]{22}$/.test(kept.refSecret ?? '') && kept.refStatus?.code === CODE && kept.refStatus?.checkedAt === 0 && !kept.refShared,
+        JSON.stringify({ status: kept.refStatus, shared: kept.refShared }),
+      )
+      check(
+        'referral: Get my link makes one call, with the action and the secret only, and asks nothing about a link nobody has seen',
+        calls1.length === 1 && calls1[0].action === 'new' && calls1[0].secret === kept.refSecret && Object.keys(calls1[0]).sort().join() === 'action,secret',
+        JSON.stringify(calls1.map((c) => c.action)),
+      )
+      const hrefs = () => s1.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-ref-share]')].map((a) => [a.dataset.refShare, `${a.target} ${a.getAttribute('href')}`])))
+      const shares1 = await hrefs()
+      check('referral: Email, WhatsApp, X, LinkedIn and Telegram each open their own share page with the words and the link', JSON.stringify(shares1) === JSON.stringify(shareWant(LINK)), JSON.stringify(shares1))
+      await s1.focus('[data-ref-name]')
+      await s1.keyboard.type('Sam')
+      const named = await until(s1, (l) => document.querySelector('[data-ref-link]')?.value === l, `${LINK}#n=Sam`)
+      const shares2 = await hrefs()
+      check('referral: a first name rides in the link after #n=, and every share button follows', named && JSON.stringify(shares2) === JSON.stringify(shareWant(`${LINK}#n=Sam`)), JSON.stringify(shares2.whatsapp))
+      const t0 = Date.now()
+      await s1.evaluate(() => document.querySelector('[data-ref-copy]')?.click())
+      const copied = await until(s1, () => {
+        const i = document.querySelector('[data-ref-link]')
+        return document.querySelector('[data-ref-copy]')?.textContent.trim() === 'Copied' || (!!i && i.selectionStart === 0 && i.selectionEnd === i.value.length)
+      }, null, 3000)
+      const sharedAt = await until(control, (t) => chrome.storage.sync.get('refShared').then((v) => (v.refShared?.at ?? 0) >= t - 1000), t0, 4000)
+      check('referral: Copy copies the link (or selects it where the clipboard is shut), and counts as sharing it', copied && sharedAt, JSON.stringify({ copied, sharedAt }))
+      const prog1 = await progress(s1)
+      check('referral: the progress row starts with no friends yet', JSON.stringify(prog1) === JSON.stringify({ joined: '0', counted: '0 of 12', until: 'Not yet' }), JSON.stringify(prog1))
+      check('referral: sharing makes no call by itself', (await s1.evaluate(() => window.__refCalls.length)) === 1)
+      await s1.evaluate(() => document.querySelector('[data-referral]')?.scrollIntoView({ block: 'start' }))
+      await sleep(400)
+      await s1.screenshot({ path: path.join(SHOTS, 'ref-settings.png') })
+      await s1.close()
+
+      // 2. When the link is checked: never before it is shared, then at the first new tab 1, 3, 7, 14,
+      //    21 and 35 days after the last share, and when the section opens, at most hourly.
+      await setup({ sync: { refSecret: SECRET, refStatus: keptStatus() } })
+      const S0 = Date.now()
+      const asks = async (at) => {
+        const p = await openAt(at, fresh)
+        await sleep(3500) // the check runs 2 seconds after load
+        return { p, n: await statusCalls(p) }
+      }
+      const c1 = await asks(S0 + 40 * D)
+      await c1.p.close()
+      await control.evaluate((at) => chrome.storage.sync.set({ refShared: { at } }), S0)
+      const counts = []
+      for (const at of [S0 + 12 * H, S0 + D + H, S0 + D + 2 * H, S0 + 40 * D]) {
+        const c = await asks(at)
+        counts.push(c.n)
+        await c.p.close()
+      }
+      const c6 = await asks(S0 + 50 * D)
+      check(
+        'referral checks: a link never shared is never checked; a shared one at its first new tab a day on, again on day 35, then no more',
+        c1.n === 0 && JSON.stringify(counts) === JSON.stringify([0, 1, 0, 1]) && c6.n === 0,
+        JSON.stringify({ neverShared: c1.n, counts, after: c6.n }),
+      )
+      await openSettings(c6.p)
+      const onOpen = await until(c6.p, () => window.__refCalls.filter((c) => c.action === 'status').length === 1, null, 5000)
+      await c6.p.keyboard.press('Escape')
+      await sleep(600)
+      await openSettings(c6.p)
+      await sleep(2500)
+      const reopened = await statusCalls(c6.p)
+      check('referral checks: opening the section checks a shared link, and opening it again within the hour does not', onOpen && reopened === 1, JSON.stringify({ onOpen, reopened }))
+      await c6.p.close()
+
+      // 3. The ask: from day 10 a new tab asks once in the corner; Get my link makes the link and opens the section.
+      await setup({ firstSeen: Date.now() - 12 * D, opens: 20 })
+      const a1 = await openAt(null, fresh)
+      const asked = await until(a1, () => !!document.querySelector('[data-ref-ask]'), null, 12000)
+      const ask = await a1.evaluate(() => {
+        const c = document.querySelector('[data-ref-ask]')
+        return c ? { title: c.querySelector('h3')?.textContent.trim(), line: c.querySelector('p')?.textContent.trim(), buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()) } : null
+      })
+      check(
+        'referral ask: a board 12 days old asks in the corner, with Get my link and Not now',
+        asked && ask?.title === 'Give Pro, get Pro' && ask.line === 'Get 6 months of Pro for every friend you bring. They get 6 months too.' && ask.buttons.includes('Get my link') && ask.buttons.includes('Not now'),
+        JSON.stringify(ask),
+      )
+      await a1.screenshot({ path: path.join(SHOTS, 'ref-ask.png') })
+      await a1.evaluate(() => document.querySelector('[data-ref-ask-get]')?.click())
+      const fromAsk = await atSection(a1, LINK)
+      const mark1 = await control.evaluate(() => JSON.parse(localStorage.getItem('stackable:refAsk') ?? 'null'))
+      check('referral ask: Get my link makes the link and opens Settings at the section, and the ask is done', fromAsk && mark1?.shows === -1, JSON.stringify({ fromAsk, mark1 }))
+      await a1.close()
+
+      // Not now: quiet for 14 days, then once more, then never.
+      await setup({ firstSeen: Date.now() - 12 * D, opens: 20 })
+      const n1 = await openAt(null, fresh)
+      await until(n1, () => !!document.querySelector('[data-ref-ask]'), null, 12000)
+      await n1.evaluate(() => document.querySelector('[data-ref-ask-later]')?.click())
+      const later = await until(n1, () => !document.querySelector('[data-ref-ask]'))
+      await n1.close()
+      const n2 = await openAt(Date.now() + 13 * D, fresh)
+      const quiet13 = await none(n2, '[data-ref-ask]')
+      await n2.close()
+      const n3 = await openAt(Date.now() + 15 * D, fresh)
+      const again15 = await until(n3, () => !!document.querySelector('[data-ref-ask]'), null, 12000)
+      await n3.evaluate(() => document.querySelector('[data-ref-ask-later]')?.click())
+      await n3.close()
+      const n4 = await openAt(Date.now() + 31 * D, fresh)
+      const done31 = await none(n4, '[data-ref-ask]')
+      await n4.close()
+      const mark2 = await control.evaluate(() => JSON.parse(localStorage.getItem('stackable:refAsk') ?? 'null'))
+      check('referral ask: Not now keeps it away for 14 days, and it asks twice at most', later && quiet13 && again15 && done31 && mark2?.shows === 2, JSON.stringify({ later, quiet13, again15, done31, mark2 }))
+
+      // Never on a day another corner card showed here.
+      await setup({ firstSeen: Date.now() - 12 * D, opens: 20 })
+      await control.evaluate(() => {
+        const d = new Date()
+        const p = (n) => String(n).padStart(2, '0')
+        localStorage.setItem('stackable:cornerDay', `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} whatsNew`)
+      })
+      const b1 = await openAt(null, fresh)
+      const busyDay = await none(b1, '[data-ref-ask]')
+      await b1.close()
+      check('referral ask: never on a day another corner card showed', busyDay)
+
+      // 4. A friend opens the link: the page hands the code over and Pro is on with the free trial; day 1
+      //    and day 2 count down, and on day 3 the server's answer starts the 6 months.
+      if (!fs.existsSync(LANDING)) {
+        console.log(`SKIP  referral hand-off: no site/r page under ${SITE} (set STACKABLE_SITE)`)
+      } else {
+        // The page before Stackboard is added (an extension id that isn't installed) in Chrome on a
+        // computer; then on a phone and an iPad, where Stackboard can't run, and in Firefox on a
+        // computer. Those get this build's real id with the service worker ready to claim, and hand
+        // nothing over. The iPad is Safari, which calls itself a Mac with a touch screen, played here
+        // without a share sheet.
+        const INVITE = `https://getstackboard.com/r/${GIFT}#n=Sam`
+        const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+        const FIREFOX = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0'
+        const IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15'
+        const DEVICES = [
+          ['chrome', 'ref-landing-1100.png', { extId: 'a'.repeat(32), viewport: { width: 1100, height: 900 } }],
+          ['phone', 'ref-landing-phone.png', {
+            viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+            ua: ANDROID,
+            meta: { brands: [{ brand: 'Chromium', version: '131' }], mobile: true, platform: 'Android', platformVersion: '14', architecture: '', model: 'Pixel 8' },
+            share: 'reject',
+          }],
+          ['ipad', 'ref-landing-ipad.png', { viewport: { width: 820, height: 1180, isMobile: true, hasTouch: true }, ua: IPAD, noChrome: true, touch: 5, share: 'missing' }],
+          ['firefox', 'ref-landing-firefox.png', { viewport: { width: 1100, height: 900 }, ua: FIREFOX, noChrome: true, share: 'missing' }],
+        ]
+        await setup()
+        await sleep(2100) // the service worker takes one claim every 2 seconds
+        await stubWorker('joined')
+        const sentBefore = (await workerCalls()).length
+        const looks = {}
+        for (const [device, shot, opts] of DEVICES) {
+          const lp0 = await openLanding(INVITE, true, opts)
+          await until(lp0, () => !document.getElementById('get')?.classList.contains('hidden') && !!document.querySelector('.shot img')?.complete, null, 8000)
+          await sleep(900)
+          const look = () => lp0.evaluate(() => {
+            const img = document.querySelector('.shot img')
+            const text = document.body.innerText
+            const seen = (el) => !!el && el.checkVisibility()
+            return {
+              device: document.documentElement.dataset.device ?? null,
+              title: document.getElementById('title')?.textContent.trim() ?? '',
+              tab: document.title,
+              lede: document.querySelector('.lede')?.textContent.trim() ?? '',
+              buttons: [...document.querySelectorAll('#get .actions > *')].filter(seen).map((b) => `${b.classList.contains('primary') ? '*' : ''}${b.textContent.trim()}`),
+              hint: seen(document.getElementById('hint')) ? document.getElementById('hint').textContent.trim() : null,
+              image: !!img && img.naturalWidth > 0 && /\.webp$/.test(img.currentSrc) && img.getAttribute('width') === '1600' && img.getAttribute('height') === '1000',
+              chips: [...document.querySelectorAll('#chips .chip')].map((c) => c.textContent.trim()),
+              features: document.getElementById('features')?.href ?? null,
+              wide: document.documentElement.scrollWidth <= innerWidth,
+              imageTop: Math.round(img?.getBoundingClientRect().top ?? 9999),
+              words: [0x2014, 0xb7].some((c) => text.includes(String.fromCharCode(c))) || /settle|, not /i.test(text),
+            }
+          })
+          const l = { ...(await look()), checked: [...lp0.checked] }
+          await lp0.screenshot({ path: path.join(SHOTS, shot), fullPage: true })
+          if (device === 'phone') {
+            // Send opens the share sheet; closed without sending, it leaves Copy link beside it.
+            await lp0.evaluate(() => document.getElementById('send')?.click())
+            await until(lp0, () => !!document.getElementById('copy')?.checkVisibility(), null, 3000)
+            l.shared = await lp0.evaluate(() => window.__shared)
+            l.afterShare = (await look()).buttons
+          }
+          if (await lp0.evaluate(() => !!document.getElementById('copy')?.checkVisibility())) {
+            await lp0.evaluate(() => document.getElementById('copy').click())
+            await until(lp0, () => document.getElementById('copy')?.hasAttribute('data-copied'), null, 3000)
+            l.copy = await lp0.evaluate(() => ({ text: document.getElementById('copy').textContent.trim(), copied: window.__copied }))
+            if (device === 'phone') await lp0.screenshot({ path: path.join(SHOTS, 'ref-landing-phone-copied.png') })
+          }
+          looks[device] = l
+          await lp0.close()
+        }
+        const sentFromPages = (await workerCalls()).length - sentBefore
+        const claimFromPages = (await syncGet('refFriend')).refFriend ?? null
+        const all = Object.values(looks)
+        check(
+          'referral page before install: the friend by name, the 3 days, the board, the six Pro tiles and a link to everything, in Chrome, on a phone, on an iPad and in Firefox',
+          all.every((l) =>
+            l.title === 'Sam sent you 6 months of Stackboard Pro' && l.tab === 'Sam sent you 6 months of Stackboard Pro' &&
+            l.lede === 'Add it to Chrome and Pro starts at once with the free trial. Use it on 3 different days and the 6 months are yours.' &&
+            l.image && JSON.stringify(l.chips) === JSON.stringify(TILES) && l.features === 'https://getstackboard.com/features' && l.wide && !l.words) &&
+            all.every((l) => JSON.stringify(l.checked) === JSON.stringify([GIFT])),
+          JSON.stringify(looks),
+        )
+        check(
+          'referral page in Chrome on a computer: one button to the store, and keep this tab open',
+          looks.chrome.device === 'chrome' && JSON.stringify(looks.chrome.buttons) === JSON.stringify(['*Add Stackboard to Chrome, free']) && looks.chrome.hint?.startsWith('Keep this tab open') && !looks.chrome.copy,
+          JSON.stringify(looks.chrome),
+        )
+        check(
+          'referral page on a phone: Send this link to your computer in place of the store button, and why',
+          looks.phone.device === 'phone' && JSON.stringify(looks.phone.buttons) === JSON.stringify(['*Send this link to your computer']) &&
+            looks.phone.hint === 'Stackboard runs in Chrome on a computer. Open this link there to get your gift.',
+          JSON.stringify(looks.phone),
+        )
+        check(
+          'referral page on a phone: the share sheet gets the title and the whole link, name and all; closed, it leaves Copy link, which copies the same',
+          JSON.stringify(looks.phone.shared) === JSON.stringify([{ title: 'Sam sent you 6 months of Stackboard Pro', url: INVITE }]) &&
+            JSON.stringify(looks.phone.afterShare) === JSON.stringify(['*Send this link to your computer', 'Copy link']) &&
+            looks.phone.copy?.text === 'Copied' && JSON.stringify(looks.phone.copy?.copied) === JSON.stringify([INVITE]),
+          JSON.stringify({ shared: looks.phone.shared, afterShare: looks.phone.afterShare, copy: looks.phone.copy }),
+        )
+        check(
+          'referral page on an iPad (Safari calls it a Mac with a touch screen) with no share sheet: Copy link is the one button, with the phone line',
+          looks.ipad.device === 'phone' && JSON.stringify(looks.ipad.buttons) === JSON.stringify(['*Copy link']) &&
+            looks.ipad.hint === 'Stackboard runs in Chrome on a computer. Open this link there to get your gift.' &&
+            looks.ipad.copy?.text === 'Copied' && JSON.stringify(looks.ipad.copy?.copied) === JSON.stringify([INVITE]),
+          JSON.stringify(looks.ipad),
+        )
+        check(
+          'referral page in Firefox or Safari on a computer: the store button, Copy link, and open this link in Chrome',
+          looks.firefox.device === 'other' && JSON.stringify(looks.firefox.buttons) === JSON.stringify(['*Add Stackboard to Chrome, free', 'Copy link']) &&
+            looks.firefox.hint === 'Open this link in Chrome to get your gift.' && looks.firefox.copy?.text === 'Copied' && JSON.stringify(looks.firefox.copy?.copied) === JSON.stringify([INVITE]),
+          JSON.stringify(looks.firefox),
+        )
+        check('referral page on a phone, an iPad or in Firefox: nothing is handed to Stackboard', sentFromPages === 0 && !claimFromPages, JSON.stringify({ sentFromPages, claimFromPages }))
+        check('referral page before install: the board shows near the top, beside the offer when wide and under it on a phone', looks.chrome.imageTop < 300 && looks.phone.imageTop < 900, JSON.stringify(all.map((l) => l.imageTop)))
+
+        await setup()
+        await stubWorker('joined')
+        const lp = await openLanding(`https://getstackboard.com/r/${GIFT}#n=Sam`)
+        const r1 = await landed(lp)
+        const claim = await syncGet(['refFriend', 'refSecret', 'proTrial'])
+        const at = claim.refFriend?.at ?? Date.now()
+        const sw1 = await workerCalls()
+        check(
+          'referral page: it names the friend who sent it, checks the code and links to the store listing',
+          r1.title === 'Sam sent you 6 months of Stackboard Pro' && r1.store === STORE && JSON.stringify(lp.checked) === JSON.stringify([GIFT]),
+          JSON.stringify({ title: r1.title, store: r1.store, checked: lp.checked }),
+        )
+        check(
+          'referral page: a new install joins at once, and the page says Pro is on with the trial and the 6 months come after 3 days',
+          r1.result === 'joined' && r1.text === "You're in! Pro is on with your free trial. Use Stackboard on 3 different days and the 6 months are yours. Open a new tab to start.",
+          r1.text,
+        )
+        check(
+          'referral hand-off: the service worker keeps the claim and starts the trial, and the server hears the code and the secret only',
+          claim.refFriend?.code === GIFT && claim.refFriend?.name === 'Sam' && !claim.refFriend?.wonAt && Math.abs(at - Date.now()) < 120000 &&
+            Math.abs((claim.proTrial?.startedAt ?? 0) - Date.now()) < 120000 &&
+            sw1.length === 1 && sw1[0].action === 'join' && sw1[0].code === GIFT && sw1[0].secret === claim.refSecret && Object.keys(sw1[0]).sort().join() === 'action,code,secret',
+          JSON.stringify({ friend: claim.refFriend, trial: claim.proTrial, calls: sw1.map((c) => Object.keys(c)) }),
+        )
+        await lp.close()
+
+        const friendAnswers = { activate: { status: 200, body: { at: 'now', span: SPAN, counted: true } } }
+        const f1 = await openAt(at + 60000, friendAnswers)
+        const wait1 = await until(f1, () => document.querySelector('[data-ref-gift]')?.getAttribute('data-ref-gift') === 'waiting', null, 12000)
+        const g1 = await card(f1, '[data-ref-gift]')
+        const seen1 = (await syncGet('refSeen')).refSeen
+        check(
+          'referral friend, day 1: the next new tab says Sam sent 6 months of Pro, day 1 of 3, and the trial keeps Pro on meanwhile',
+          wait1 && g1?.title === 'Sam sent you 6 months of Pro' && g1.day === '1' && g1.label === 'Day 1 of 3' &&
+            g1.line === 'Use Stackboard on 2 more days and the 6 months are yours. Your free trial keeps Pro on until then.' && seen1?.giftDay === 1 && !seen1?.gift,
+          JSON.stringify({ g1, seen1 }),
+        )
+        await f1.screenshot({ path: path.join(SHOTS, 'ref-gift-waiting.png') })
+        await f1.evaluate(() => document.querySelector('[data-ref-gift-see]')?.click())
+        const trialOn = await until(f1, () => document.querySelector('[data-pro]')?.dataset.pro === 'trial' && !!document.querySelector('[data-pro-ref-wait]'))
+        const waitLine = await f1.evaluate(() => {
+          const w = document.querySelector('[data-pro-ref-wait]')
+          return w ? { day: w.getAttribute('data-pro-ref-wait'), text: w.textContent.trim() } : null
+        })
+        check(
+          'referral friend, day 1: Pro is on with the trial, and Settings says how many days are left',
+          trialOn && waitLine?.day === '1' && waitLine.text === 'Sam sent you 6 months of ProDay 1 of 3Use Stackboard on 2 more days and the 6 months are yours.',
+          JSON.stringify(waitLine),
+        )
+        await f1.evaluate(() => document.querySelector('[data-pro]')?.scrollIntoView({ block: 'start' }))
+        await sleep(300)
+        await f1.screenshot({ path: path.join(SHOTS, 'ref-pro-waiting.png') })
+        const f1Calls = await f1.evaluate(() => window.__refCalls.length)
+        await f1.close()
+
+        const f2 = await openAt(at + D + 60000, friendAnswers)
+        const wait2 = await until(f2, () => document.querySelector('[data-ref-gift-day]')?.getAttribute('data-ref-gift-day') === '2', null, 12000)
+        const g2 = await card(f2, '[data-ref-gift]')
+        await sleep(800)
+        const f2Calls = await f2.evaluate(() => window.__refCalls.length)
+        check(
+          'referral friend, day 2: one more day to go, and nothing is sent before the third',
+          wait2 && g2?.label === 'Day 2 of 3' && g2.line === 'Use Stackboard on 1 more day and the 6 months are yours. Your free trial keeps Pro on until then.' && f1Calls === 0 && f2Calls === 0,
+          JSON.stringify({ g2, f1Calls, f2Calls }),
+        )
+        await f2.close()
+
+        const f3 = await openAt(at + 2 * D + 60000, friendAnswers)
+        const wonCard = await until(f3, () => document.querySelector('[data-ref-gift]')?.getAttribute('data-ref-gift') === 'won', null, 15000)
+        const act = await f3.evaluate(() => window.__refCalls.filter((c) => c.action === 'activate'))
+        const after = await syncGet(['refFriend', 'refDays', 'refSeen'])
+        const wonAt = after.refFriend?.wonAt ?? 0
+        const end = await dayIn(f3, wonAt + SPAN)
+        const g3 = await card(f3, '[data-ref-gift]')
+        check(
+          "referral friend, day 3: the third day's call carries the code and the secret only, and its answer starts the 6 months",
+          act.length === 1 && act[0].code === GIFT && act[0].secret === claim.refSecret && Object.keys(act[0]).sort().join() === 'action,code,secret' &&
+            Math.abs(wonAt - (at + 2 * D + 60000)) < 120000 && after.refDays?.days?.length === 3 && !!after.refDays?.settledAt,
+          JSON.stringify({ act: act.length, friend: after.refFriend, days: after.refDays }),
+        )
+        check(
+          'referral friend, day 3: the new tab says the 6 months are theirs, a gift from Sam, until the day, once',
+          wonCard && g3?.title === `6 months of Pro are yours, a gift from Sam, until ${end}` && g3.line === 'Auto-archive, daily snapshots, to-do lists and more looks are all on.' && after.refSeen?.gift === true,
+          JSON.stringify({ g3, seen: after.refSeen }),
+        )
+        await f3.screenshot({ path: path.join(SHOTS, 'ref-gift-won.png') })
+        await f3.evaluate(() => document.querySelector('[data-ref-gift-see]')?.click())
+        const proOn = await until(f3, () => document.querySelector('[data-pro]')?.dataset.pro === 'ref' && !!document.querySelector('[data-pro-card="ref"] [data-pro-plan]'))
+        const plan = await f3.evaluate(() => document.querySelector('[data-pro-card="ref"] [data-pro-plan]')?.textContent.trim() ?? null)
+        check('referral friend, day 3: Pro from friends takes over from the trial, until the day', proOn && plan === `Pro from friends, until ${end}`, plan)
+        await f3.close()
+        const f4 = await openAt(at + 3 * D, friendAnswers)
+        const quietAfter = await none(f4, '[data-ref-gift]', 5000)
+        const f4Calls = await f4.evaluate(() => window.__refCalls.length)
+        await f4.close()
+        check('referral friend: after the third day nothing more is shown or sent', quietAfter && f4Calls === 0, JSON.stringify({ quietAfter, f4Calls }))
+
+        // 5. What the page says when it can't: one gift per profile, an older install, your own link, a dead link.
+        const claimed = await handOff(CODE)
+        check('referral page: one gift per Chrome profile', claimed.result === 'claimed' && claimed.text === "This Chrome profile has already used a friend's gift." && claimed.sent === 0, JSON.stringify(claimed))
+        await setup({ sync: { proTrial: { startedAt: Date.now() - 30 * D, auto: true } } })
+        const old = await handOff(GIFT)
+        check('referral page: an install older than 7 days hears the gift is for someone new', old.result === 'not-new' && old.text.startsWith('You already have Stackboard') && old.sent === 0, JSON.stringify(old))
+        await setup({ sync: { refSecret: SECRET, refStatus: keptStatus({ checkedAt: Date.now() }) } })
+        const own = await handOff(CODE)
+        check('referral page: your own link says so', own.result === 'own' && own.text.startsWith("That's your own link") && own.sent === 0, JSON.stringify(own))
+        const dead = await handOff('zzzzzzzz', false)
+        check('referral page: a link that does not work still leads to the store, and Stackboard hears nothing', dead.result === 'invalid' && dead.storeShown && dead.sent === 0, JSON.stringify(dead))
+      }
+
+      // 6. Someone who shared: a friend reached their third day, and the next check brings it to a new tab, once.
+      const W = Date.now() - 60 * 60 * 1000
+      const winAnswers = { status: ok(statusBody({ joined: 2, wins: [W], until: W + SPAN })) }
+      await setup({ sync: { refSecret: SECRET, refStatus: keptStatus({ joined: 1, checkedAt: Date.now() - 2 * D }), refShared: { at: Date.now() - 3 * D - H } } })
+      const w1 = await openAt(null, winAnswers)
+      const won = await until(w1, () => !!document.querySelector('[data-ref-win]'), null, 12000)
+      const winEnd = await dayIn(w1, W + SPAN)
+      const wt = await w1.evaluate(() => document.querySelector('[data-ref-win] h3')?.textContent.trim() ?? null)
+      check('referral: when the first friend you invited reaches their third day, the next new tab says 6 months of Pro for you and when they end', won && wt === `A friend you invited is using Stackboard: 6 months of Pro for you, until ${winEnd}`, wt)
+      await w1.screenshot({ path: path.join(SHOTS, 'ref-win-first.png') })
+      await w1.evaluate(() => document.querySelector('[data-ref-win-share]')?.click())
+      const atWin = await atSection(w1, LINK)
+      const prog2 = await progress(w1)
+      const plan2 = await w1.evaluate(() => document.querySelector('[data-pro-card="ref"] [data-pro-plan]')?.textContent.trim() ?? null)
+      check(
+        'referral: Share your link opens the section (2 joined, 1 of 12 counted, Pro until the new end) and the Pro card agrees',
+        atWin && JSON.stringify(prog2) === JSON.stringify({ joined: '2', counted: '1 of 12', until: winEnd }) && plan2 === `Pro from friends, until ${winEnd}`,
+        JSON.stringify({ atWin, prog2, plan2 }),
+      )
+      await w1.close()
+      const w2 = await openAt(null, winAnswers)
+      const once = await none(w2, '[data-ref-win]', 5000)
+      const w2Calls = await statusCalls(w2)
+      await w2.close()
+      const seenWins = (await syncGet('refSeen')).refSeen?.wins ?? null
+      check('referral: each friend counted is announced once, and the next new tab asks nothing', once && seenWins === 1 && w2Calls === 0, JSON.stringify({ once, seenWins, w2Calls }))
+
+      // A second friend counted while the first one's months still run: theirs go on the end.
+      const W0 = W - 30 * D
+      await setup({
+        sync: {
+          refSecret: SECRET,
+          refStatus: keptStatus({ joined: 2, wins: [W0], checkedAt: Date.now() - 2 * D }),
+          refShared: { at: Date.now() - 3 * D - H },
+          refSeen: { wins: 1, gift: false, giftDay: 0 },
+        },
+      })
+      const w3 = await openAt(null, { status: ok(statusBody({ joined: 3, wins: [W0, W], until: W0 + 2 * SPAN })) })
+      const wonMore = await until(w3, () => !!document.querySelector('[data-ref-win]'), null, 12000)
+      const moreEnd = await dayIn(w3, W0 + 2 * SPAN)
+      const wt3 = await w3.evaluate(() => document.querySelector('[data-ref-win] h3')?.textContent.trim() ?? null)
+      check('referral: a friend counted while Pro from an earlier one still runs says 6 more months, now until the new end', wonMore && wt3 === `A friend you invited is using Stackboard: 6 more months of Pro for you, now until ${moreEnd}`, wt3)
+      await w3.screenshot({ path: path.join(SHOTS, 'ref-win.png') })
+      await w3.close()
+
+      // 7. School mode: under the company's pro lock nothing of this shows, nothing is sent, and a hand-off is refused.
+      await setup({ firstSeen: Date.now() - 12 * D, opens: 20, lock: { pro: true } })
+      const l1 = await openAt(null, fresh)
+      const noAsk = await none(l1, '[data-ref-ask]')
+      const l1Calls = await l1.evaluate(() => window.__refCalls.length)
+      await l1.close()
+      await setup({
+        lock: { pro: true },
+        sync: {
+          refSecret: SECRET,
+          refFriend: { code: GIFT, name: 'Sam', at: Date.now() - 3 * D, wonAt: Date.now() - D },
+          refStatus: keptStatus({ joined: 1, wins: [W], checkedAt: Date.now() - 4 * D }),
+          refShared: { at: Date.now() - 2 * D },
+        },
+      })
+      const l2 = await openAt(null, { ...fresh, ...winAnswers })
+      const noCards = await none(l2, '[data-ref-gift], [data-ref-win], [data-ref-ask]')
+      await openSettings(l2)
+      const lockedView = await l2.evaluate(() => ({ section: !!document.querySelector('[data-referral]'), pro: document.querySelector('[data-pro]')?.dataset.pro ?? null, wait: !!document.querySelector('[data-pro-ref-wait]'), calls: window.__refCalls.length }))
+      check(
+        'referral under the pro lock: no section, no cards, no Pro from friends, and nothing sent',
+        noAsk && l1Calls === 0 && noCards && !lockedView.section && lockedView.pro !== 'ref' && !lockedView.wait && lockedView.calls === 0,
+        JSON.stringify({ noAsk, l1Calls, noCards, lockedView }),
+      )
+      await l2.close()
+      if (fs.existsSync(LANDING)) {
+        await setup({ lock: { pro: true } })
+        const locked = await handOff(GIFT)
+        check('referral page under the pro lock: the gift is refused and the page says why', locked.result === 'locked' && locked.sent === 0, JSON.stringify(locked))
+      }
+    } catch (err) {
+      check('referral: the block ran to the end', false, err.message)
+    } finally {
+      for (const p of pages) await p.close().catch(() => {})
+      const sw = await worker().catch(() => null)
+      await sw?.evaluate(() => {
+        if (self.__realFetch) self.fetch = self.__realFetch
+      }).catch(() => {})
+      await control.evaluate(async (w, lk, sk) => {
+        await chrome.storage.local.remove(lk)
+        await chrome.storage.sync.remove(sk)
+        if (Object.keys(w.local).length) await chrome.storage.local.set(w.local)
+        if (Object.keys(w.sync).length) await chrome.storage.sync.set(w.sync)
+        for (const [k, v] of Object.entries(w.ls)) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)
+      }, was, LOCAL, SYNC).catch(() => {})
+      await control.goto(NTP, { waitUntil: 'load' }).catch(() => {})
+      await control.bringToFront().catch(() => {})
+      await sleep(600)
+    }
   }
 
   // ---------- 0.9.9: the first-run reveal (backlog K4) ----------

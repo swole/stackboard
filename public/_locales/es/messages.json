@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Tu nueva pestaña como un tablero de marcadores: acceso rápido, espacios y búsqueda, guardados como marcadores de Chrome. Sin cuenta.",
+    "message": "Nueva pestaña como tablero de marcadores: acceso rápido, espacios y búsqueda, en marcadores de Chrome. Importa de Arc. Sin cuenta.",
     "description": "Store summary, 132 characters at most"
   }
 }

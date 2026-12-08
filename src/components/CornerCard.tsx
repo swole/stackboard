@@ -31,3 +31,9 @@ export function openProSettings(): void {
   useStackableStore.getState().openModal({ kind: 'settings' })
   setTimeout(() => document.querySelector('[data-pro]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80)
 }
+
+/** Settings, scrolled to Give Pro, get Pro. */
+export function openReferralSettings(): void {
+  useStackableStore.getState().openModal({ kind: 'settings' })
+  setTimeout(() => document.querySelector('[data-referral]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80)
+}

@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Nowa karta jako tablica zakładek: szybkie wybieranie, przestrzenie i wyszukiwanie, w zakładkach Chrome. Synchronizacja, bez konta.",
+    "message": "Nowa karta jako tablica zakładek: szybkie wybieranie, przestrzenie i wyszukiwanie, w zakładkach Chrome. Import z Arc, bez konta.",
     "description": "Store summary, 132 characters at most"
   }
 }

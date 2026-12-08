@@ -14,6 +14,7 @@ import { useStackableStore } from '../../store/useStackableStore'
 import { AppearanceSettings, LayoutSetting } from '../AppearanceSettings'
 import { CleanupScanEntry } from '../CleanupUpsell'
 import { ProSection } from '../ProSection'
+import { ReferralSection } from '../ReferralSection'
 import { SnapshotsPanel } from '../SnapshotsPanel'
 
 export function SettingsModal() {
@@ -109,6 +110,9 @@ export function SettingsModal() {
         ) : (
           <ProSection />
         )}
+
+        {/* Give Pro, get Pro: never under the company's pro lock, a paid key here included. */}
+        {!(lock?.pro || settledPro) && <ReferralSection />}
 
         {lock?.importExport && lock.starterPacks ? (
           <Managed title="Add to your board" />

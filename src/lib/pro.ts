@@ -26,6 +26,7 @@ import {
   type ProState,
   type ProSub,
 } from './proPlan'
+import { REF_KEYS, readFriend, readSpans, readStoredStatus, refUntil, type RefFriend, type RefStatus, type Span } from './refPlan'
 
 // Stackboard Pro on this computer (0.7.0); the rules are in proPlan.ts.
 // The key syncs through Chrome (storage.sync), so every computer signed in to the same Chrome
@@ -102,8 +103,16 @@ interface ProStore {
  */
 let lockPro = false
 
+/**
+ * Give Pro, get Pro: what sync holds about months from friends (refPlan.ts). Read with the rest of
+ * Pro's state, so the first state a tab sees already counts them (a card deciding on a trial that
+ * has ended must not miss them), and followed through storage changes; lib/referral.ts writes it.
+ */
+let ref: { friend: RefFriend | null; status: RefStatus | null; paid: Span[] } = { friend: null, status: null, paid: [] }
+
 function derive(license: License | null, trialStartedAt: number | null): ProState {
-  return proState({ license, trialStartedAt, now: Date.now(), lockPro })
+  const now = Date.now()
+  return proState({ license, trialStartedAt, now, lockPro, refUntil: refUntil({ ...ref, now }) })
 }
 
 /** "Chrome on Windows": shown next to each computer in Polar's customer portal. */
@@ -456,11 +465,12 @@ export function initPro(): void {
       // The lock comes with the stored state, so a trial never shows as Pro under it, even for a moment.
       // 0.9.6: the settled answer, so a slow managed storage can't let one through.
       const [sync, local, locks] = await Promise.all([
-        chrome.storage.sync.get([KEY, TRIAL, EARLY_KEY, EARLY_TODO_KEY, SUB_KEY]),
+        chrome.storage.sync.get([KEY, TRIAL, EARLY_KEY, EARLY_TODO_KEY, SUB_KEY, REF_KEYS.friend, REF_KEYS.status, REF_KEYS.paid]),
         chrome.storage.local.get([LICENSE, CHECKOUT_KEY]),
         readLocksSettled(),
       ])
       lockPro = locks.pro
+      ref = { friend: readFriend(sync[REF_KEYS.friend]), status: readStoredStatus(sync[REF_KEYS.status]), paid: readSpans(sync[REF_KEYS.paid]) }
       const held = local[LICENSE] as License | undefined
       // A key kept on this computer only (sync storage was full when it was added) still counts.
       const license = forKey(readKey(sync[KEY]) ?? (held?.localOnly ? held.key : null), held)
@@ -501,6 +511,14 @@ export function initPro(): void {
       return
     }
     if (area !== 'sync') return
+    if (REF_KEYS.friend in changes || REF_KEYS.status in changes || REF_KEYS.paid in changes) {
+      // Months from friends changed (a claim, a success, the server's answer, paid time).
+      if (REF_KEYS.friend in changes) ref = { ...ref, friend: readFriend(changes[REF_KEYS.friend].newValue) }
+      if (REF_KEYS.status in changes) ref = { ...ref, status: readStoredStatus(changes[REF_KEYS.status].newValue) }
+      if (REF_KEYS.paid in changes) ref = { ...ref, paid: readSpans(changes[REF_KEYS.paid].newValue) }
+      const now = usePro.getState()
+      usePro.setState({ state: derive(now.license, now.trialStartedAt) })
+    }
     if (EARLY_KEY in changes && changes[EARLY_KEY].newValue) usePro.setState({ early: true })
     if (EARLY_TODO_KEY in changes) usePro.setState({ earlyTodo: readEarlyTodo(changes[EARLY_TODO_KEY].newValue) })
     if (SUB_KEY in changes) usePro.setState({ sub: readStoredSub(changes[SUB_KEY].newValue) })

@@ -372,9 +372,23 @@ export const FOUNDING_NOTE = {
  * Tidy button rather than in the corner, but takes its turn the same way after an import: it waits
  * for the holder to let go, and the cards wait for it. "Your 2026 in Stackboard" (0.9.10) decides
  * after the December note (WRAPPED_CARD_DELAY_MS in wrappedPlan.ts) and keeps off a day that note
- * has shown (wrappedCardDue).
+ * has shown (wrappedCardDue). Give Pro, get Pro (refPlan.ts): the friend's gift card (days 1 to 3) and
+ * the card for a friend counted take the corner when it's free, a beat after load or when the news lands;
+ * the ask to share decides last of all (REF_ASK_DELAY_MS), or a beat after a win, and keeps off a day
+ * any other card or the rating ask showed.
  */
-export type CornerCard = 'whatsNew' | 'trialEnd' | 'reverseTrial' | 'whyNot' | 'founding' | 'moment' | 'tidyCoach' | 'wrapped'
+export type CornerCard =
+  | 'whatsNew'
+  | 'trialEnd'
+  | 'reverseTrial'
+  | 'whyNot'
+  | 'founding'
+  | 'moment'
+  | 'tidyCoach'
+  | 'wrapped'
+  | 'refGift'
+  | 'refWin'
+  | 'refAsk'
 
 /** The bottom-right corner holds one card at a time; the holder can claim it again. */
 export function claimable(holder: CornerCard | null, card: CornerCard): boolean {

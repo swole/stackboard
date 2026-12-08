@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "新しいタブをブックマークのボードに。スピードダイヤル、スペース、検索。Chrome のブックマークに保存され、同期、オフライン対応、アカウント不要。",
+    "message": "新しいタブをブックマークのボードに。スピードダイヤル、スペース、検索。Chrome のブックマークに保存され、同期、オフライン対応、アカウント不要。Arc からの移行にも対応。",
     "description": "Store summary, 132 characters at most"
   }
 }

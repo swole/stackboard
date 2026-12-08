@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { Check, Crown, KeyRound, Sparkles } from 'lucide-react'
+import { Check, Crown, Gift, KeyRound, Sparkles } from 'lucide-react'
 import { PrimaryButton, SecondaryButton, TextInput } from './modals/Modal'
 import { openCheckout, usePro } from '../lib/pro'
 import { loadReady, refreshTidyReady, useTidy } from '../lib/tidy'
-import { FOUNDING_ENDS, PORTAL_URL, lifetimePrice, checkoutPending, keepsTodoFree, priceLabel, proCard, type PauseReason } from '../lib/proPlan'
+import { FOUNDING_ENDS, PORTAL_URL, lifetimePrice, checkoutPending, hasPro, keepsTodoFree, priceLabel, proCard, type PauseReason } from '../lib/proPlan'
+import { REF_COPY, REF_DAYS, giftDayLabel, giftWaitLine, giftWaitTitle, giftWaiting, refPlanLine } from '../lib/refPlan'
+import { useReferral } from '../lib/referral'
 import { openInNewTab } from '../lib/tabs'
 import { ArchiveSetting } from './ArchiveSetting'
 import { TodayStripSetting } from './TodayStripSetting'
@@ -19,6 +21,9 @@ import { useStackableStore } from '../store/useStackableStore'
 // Settings > Stackboard Pro (0.7.0). The only place Pro is sold: no locked buttons on the board.
 // School mode: under the company's pro lock Settings shows its managed line in place of this, unless
 // a paid key is active here; then this shows the Pro card, which has no buy, trial or renew button.
+// Give Pro, get Pro: months from friends get a card of their own ("Pro from friends, until <date>")
+// and the same Pro settings as the trial; buying stays one tap away. A friend whose 6 months wait for
+// their third day sees how many days are left under the trial line.
 
 const PAUSED: Record<PauseReason, string> = {
   ended: 'Your Pro subscription has ended, so Pro features are paused. Everything you made is still here.',
@@ -83,6 +88,11 @@ export function ProSection() {
   // Removing the key takes Pro off every computer on the Chrome profile, so it asks twice.
   const removing = useTwoStep(4000)
   const now = Date.now()
+  // A friend's gift waiting for their third day (refPlan giftWaiting); nothing under the pro lock.
+  const refFriend = useReferral((s) => s.friend)
+  const refDays = useReferral((s) => s.days)
+  const refLocked = useReferral((s) => s.locked)
+  const giftDay = refLocked ? null : giftWaiting({ friend: refFriend, days: refDays, now })
   const buy = () => openCheckout('settings')
   // 0.9.3: Get Pro names the price, $9.99 once the founding price ends (early users keep $2.99).
   const getPro = `Get Pro for ${priceLabel(early, now)}`
@@ -185,7 +195,13 @@ export function ProSection() {
   return (
     <section data-pro={state.kind}>
       <h3 className="mb-1 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-        {state.kind === 'pro' ? <Crown className="h-3.5 w-3.5 text-accent-text" /> : <Sparkles className="h-3.5 w-3.5" />}
+        {state.kind === 'pro' ? (
+          <Crown className="h-3.5 w-3.5 text-accent-text" />
+        ) : state.kind === 'ref' ? (
+          <Gift className="h-3.5 w-3.5 text-accent-text" />
+        ) : (
+          <Sparkles className="h-3.5 w-3.5" />
+        )}
         Stackboard Pro
       </h3>
 
@@ -241,6 +257,34 @@ export function ProSection() {
           </div>
         )
       })()}
+
+      {state.kind === 'ref' && (
+        <div className="mt-1 rounded-lg border border-accent-line bg-accent-soft/50 p-3" data-pro-card="ref">
+          <div className="flex items-start gap-2.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent" aria-hidden>
+              <Gift className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-semibold text-strong">Stackboard Pro</span>
+                <span className="rounded-full bg-accent px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-on-accent" data-pro-active>
+                  Active
+                </span>
+              </div>
+              <div className="text-xs text-muted" data-pro-plan>
+                {refPlanLine(state.until)}
+              </div>
+            </div>
+          </div>
+          <p className="mt-2 text-xs text-fg" data-pro-ref-note>
+            {REF_COPY.proCardNote}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <SecondaryButton onClick={buy}>{getPro}</SecondaryButton>
+          </div>
+          {lifetimeLine}
+        </div>
+      )}
 
       {state.kind === 'paused' && (
         <>
@@ -331,6 +375,16 @@ export function ProSection() {
           ) : state.trialUsed ? (
             <p className="mb-2 text-xs text-fg">Your trial has ended, so Pro features are paused. Everything you made is still here.</p>
           ) : null}
+          {giftDay !== null && refFriend && (
+            <p className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg" data-pro-ref-wait={giftDay}>
+              <span className="inline-flex items-center gap-1 font-semibold text-accent-text">
+                <Gift className="h-3.5 w-3.5" />
+                {giftWaitTitle(refFriend.name)}
+              </span>
+              {giftDay >= 1 && giftDay < REF_DAYS && <span className="rounded-full bg-well px-2 py-0.5 text-[11px] font-semibold text-muted">{giftDayLabel(giftDay)}</span>}
+              <span>{giftWaitLine(giftDay, false)}</span>
+            </p>
+          )}
           <ul className="mb-2 grid gap-1 text-xs text-fg">
             {features(keepsTodo, tidyReady === true && !aiLocked, state.kind === 'trial').map((f) => (
               <li key={f} className="flex items-start gap-1.5">
@@ -370,7 +424,7 @@ export function ProSection() {
       )}
       {note && <p className="mt-1.5 text-xs text-danger">{note}</p>}
 
-      {(state.kind === 'pro' || state.kind === 'trial') && (
+      {hasPro(state) && (
         <>
           <ArchiveSetting />
           <TodayStripSetting />
@@ -388,9 +442,9 @@ export function ProSection() {
         </>
       )}
       {/* 0.9.0: the clean-up scan is free; removing links is Pro. */}
-      {state.kind !== 'pro' && state.kind !== 'trial' && <CleanupScanEntry />}
+      {!hasPro(state) && <CleanupScanEntry />}
       {/* Snapshots already taken stay reachable when Pro pauses: they are the person's own board. */}
-      {state.kind !== 'pro' && state.kind !== 'trial' && <SnapshotsPanel canTake={false} />}
+      {!hasPro(state) && <SnapshotsPanel canTake={false} />}
     </section>
   )
 }

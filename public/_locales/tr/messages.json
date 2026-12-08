@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Yeni sekmeniz bir yer imi panosu: hızlı erişim, alanlar ve arama, Chrome yer imleri olarak kaydedilir. Senkronize, hesap gerekmez.",
+    "message": "Yeni sekmeniz bir yer imi panosu: hızlı erişim, alanlar ve arama, Chrome yer imlerinde. Arc'tan içe aktarır, hesap gerekmez.",
     "description": "Store summary, 132 characters at most"
   }
 }

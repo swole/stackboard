@@ -8,7 +8,7 @@
     "description": "Short name, never translated"
   },
   "extDescription": {
-    "message": "Новая вкладка как доска закладок: экспресс-панель, пространства и поиск, всё в закладках Chrome. Синхронизация, без аккаунта.",
+    "message": "Новая вкладка как доска закладок: экспресс-панель, пространства и поиск, всё в закладках Chrome. Импорт из Arc, без аккаунта.",
     "description": "Store summary, 132 characters at most"
   }
 }

@@ -18,6 +18,7 @@ import { appearanceSettled, setPolicyAccent } from './useAppearance'
 import { mirroredRules } from '../lib/spaceSchedule'
 import { scheduledSpace } from '../lib/schedulePlan'
 import { setProLock } from '../lib/pro'
+import { setReferralLock } from '../lib/referral'
 
 type ModalState =
   | { kind: 'none' }
@@ -164,6 +165,7 @@ export const useStackableStore = create<StackableState>((set, get) => ({
       // doesn't, and goes ahead after 1.5 s with the locks the policy last had.
       void readLocksSettled().then((locks) => {
         setProLock(locks.pro)
+        setReferralLock(locks.pro)
         useCorner.getState().settle(locks)
       })
       const [own, company] = await Promise.all([readTree(), readCompany().catch(() => null), appearanceSettled])
