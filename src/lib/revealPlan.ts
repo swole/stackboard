@@ -7,7 +7,10 @@ import type { PaletteId, Scheme } from './appearance'
 import type { PlannedLink, PlannedSpace } from './importPlan'
 import { countPlannedStack, plural } from './importPlan'
 
-/** chrome.storage.local: set by background.ts on a fresh install, gone once the reveal is done or can't apply. */
+/**
+ * chrome.storage.local: set by background.ts on a fresh install in the reveal arm (0.9.14: firstRunArm
+ * below), gone once the reveal is done or can't apply.
+ */
 export const REVEAL_KEY = 'stackboardReveal'
 /** An install older than this gets the plain welcome screen. */
 export const REVEAL_DAYS = 7
@@ -16,6 +19,54 @@ const DAY = 24 * 60 * 60 * 1000
 export function revealDue(at: unknown, now = Date.now()): boolean {
   const t = Number(at) || 0
   return t > 0 && now - t >= 0 && now - t < REVEAL_DAYS * DAY
+}
+
+// ---------- 0.9.14: reveal or welcome, by install date ----------
+// Day-one uninstalls rose with the reveal and stayed up through two fixes, while weekly traffic alone
+// had moved that share by as much. So installs alternate by day: an even US Pacific calendar date
+// (the store's dashboard counts in Pacific days) opens on the reveal, an odd one on the welcome screen
+// as it stood before the reveal, with the import list, the bookmarks bar ticked and the "Keep it" pill.
+// Both arms then share each week's traffic, and the store's own counts per day read the result.
+// The arm is decided once, by the service worker at install, and kept as the reveal mark itself
+// (REVEAL_KEY set or not), so it never flips and nothing new is stored or sent.
+
+export type FirstRunArm = 'reveal' | 'welcome'
+
+/**
+ * The one switch. 'split': by install date. 'reveal' or 'welcome': that first run for every new
+ * install, whatever the date (the follow-up release changes this line and nothing else).
+ */
+export const REVEAL_SPLIT: 'split' | FirstRunArm = 'split'
+
+const HOUR = 60 * 60 * 1000
+
+/** The UTC time of `utcHour` on the nth Sunday of a month (month 0-11). */
+function nthSunday(year: number, month: number, nth: number, utcHour: number): number {
+  const first = new Date(Date.UTC(year, month, 1)).getUTCDay()
+  return Date.UTC(year, month, 1 + ((7 - first) % 7) + (nth - 1) * 7, utcHour)
+}
+
+/**
+ * The calendar date in US Pacific time at this moment. Worked out here from the US rule (daylight
+ * time from 2:00 on the second Sunday of March to 2:00 on the first Sunday of November) so the
+ * answer is the same in every runtime; the unit suite holds it against the runtime's own time zone data.
+ */
+export function pacificDate(at: number): { year: number; month: number; day: number } {
+  const year = new Date(at).getUTCFullYear()
+  // 2:00 PST is 10:00 UTC; 2:00 PDT is 9:00 UTC. Both changes fall well inside the UTC year.
+  const daylight = at >= nthSunday(year, 2, 2, 10) && at < nthSunday(year, 10, 1, 9)
+  const local = new Date(at - (daylight ? 7 : 8) * HOUR)
+  return { year: local.getUTCFullYear(), month: local.getUTCMonth() + 1, day: local.getUTCDate() }
+}
+
+/**
+ * Which first run an install at this moment gets: even Pacific dates the reveal, odd dates the
+ * welcome screen, unless the switch names one for everyone. A time that can't be read gets the reveal.
+ */
+export function firstRunArm(installedAt: number, split: 'split' | FirstRunArm = REVEAL_SPLIT): FirstRunArm {
+  if (split !== 'split') return split
+  if (!Number.isFinite(installedAt)) return 'reveal'
+  return pacificDate(installedAt).day % 2 === 0 ? 'reveal' : 'welcome'
 }
 
 /** The slice of an import source the reveal reads (lib/importChrome.ts ImportSource). */

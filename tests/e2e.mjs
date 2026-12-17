@@ -8257,6 +8257,8 @@ try {
       }, scope, text)
 
     // A fresh install's marks, an empty board, and a bookmarks bar with a loose link and a Reading folder.
+    // 0.9.14: the reveal mark is written here directly, which pins this block to the reveal arm
+    // whatever the date and whatever REVEAL_SPLIT says (the split itself is checked further down).
     await emptyBoard()
     await control.evaluate(async () => {
       for (const k of await chrome.bookmarks.getChildren('1')) await chrome.bookmarks.removeTree(k.id)
@@ -8368,6 +8370,131 @@ try {
     const thinMark = await control.evaluate(async () => (await chrome.storage.local.get('stackboardReveal')).stackboardReveal ?? null)
     check('reveal: a bar with 4 links skips the reveal for the welcome, starter packs above the import', !thin.reveal && thin.packs !== null && thin.imp !== null && thin.packs < thin.imp && thinMark === null && (await board()).length === 0, JSON.stringify({ thin, thinMark }))
     await rt.close()
+
+    // ---------- 0.9.14: reveal or welcome, by install date ----------
+    // The worker's own install step, played at two fixed moments, so neither the day this suite runs
+    // nor the day Chrome installed the extension above matters. If REVEAL_SPLIT names one arm, both
+    // moments get that arm and the other arm's page checks are left out.
+    {
+      const EVEN = Date.UTC(2026, 11, 10, 20) // noon on 10 Dec in US Pacific time
+      const ODD = Date.UTC(2026, 11, 11, 20) // noon on 11 Dec
+      const want = (reply, byDate) => (reply?.split === 'split' ? byDate : reply?.split)
+      const marksNow = () =>
+        control.evaluate(async () => {
+          const g = await chrome.storage.local.get(['stackboardReveal', 'stackboardFresh'])
+          return { reveal: typeof g.stackboardReveal === 'number', fresh: typeof g.stackboardFresh === 'number' }
+        })
+      // A bookmarks bar worth a reveal again (5 links), and no marks left from the checks above.
+      await control.evaluate(async () => {
+        for (const k of await chrome.bookmarks.getChildren('1')) await chrome.bookmarks.removeTree(k.id)
+        const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url })
+        await mk('1', 'Example Domain', 'https://example.com/')
+        const reading = await mk('1', 'Reading')
+        await mk(reading.id, 'Wikipedia', 'https://en.wikipedia.org/')
+        await mk(reading.id, 'MDN', 'https://developer.mozilla.org/')
+        await mk(reading.id, 'W3C', 'https://www.w3.org/')
+        await mk(reading.id, 'IANA', 'https://www.iana.org/')
+        await chrome.storage.local.remove(['stackboardReveal', 'stackboardFresh'])
+        localStorage.removeItem('stackable:keepHintShown')
+      })
+
+      const odd = await askWorker(control, { type: 'e2e-installed-at', at: ODD })
+      const oddMarks = await marksNow()
+      check(
+        'first-run split: an install on an odd Pacific date is in the welcome arm, with the Keep it mark and no reveal mark',
+        odd?.arm === want(odd, 'welcome') && oddMarks.fresh && oddMarks.reveal === (odd?.arm === 'reveal'),
+        JSON.stringify({ odd, oddMarks }),
+      )
+      if (odd?.arm === 'welcome') {
+        const w1 = await openNtp(() => !!document.querySelector('[data-welcome="import"] label') || !!document.querySelector('[data-reveal-stack]'))
+        await sleep(600)
+        await w1.screenshot({ path: path.join(SHOTS, '99-welcome-arm.png') })
+        const got = await w1.evaluate(() => {
+          const top = (sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? null
+          const rows = [...document.querySelectorAll('[data-welcome="import"] label')].map((l) => ({
+            label: l.innerText.replace(/\s+/g, ' ').trim(),
+            on: !!l.querySelector('input[type=checkbox]')?.checked,
+          }))
+          return {
+            reveal: !!document.querySelector('[data-reveal]'),
+            title: document.querySelector('h2')?.textContent ?? '',
+            rows,
+            imp: top('[data-welcome="import"]'),
+            packs: top('[data-welcome="packs"]'),
+            packButtons: document.querySelectorAll('[data-welcome="packs"] button').length,
+            blank: /Or start with a blank space/.test(document.body.innerText),
+            pill: document.querySelector('[data-keep-hint]')?.textContent ?? '',
+          }
+        })
+        const bar = got.rows.find((r) => r.label.startsWith('Bookmarks bar') || /Bookmarks bar/.test(r.label))
+        check(
+          'welcome arm: a fresh install with bookmarks opens on the welcome screen, never the reveal',
+          !got.reveal && got.title === 'Welcome to Stackboard',
+          JSON.stringify({ reveal: got.reveal, title: got.title }),
+        )
+        check(
+          'welcome arm: the import list leads with the bookmarks bar ticked, then the packs and a blank space',
+          !!bar?.on && /5 links in 2 stacks/.test(bar.label) && got.imp !== null && got.packs !== null && got.imp < got.packs && got.packButtons > 0 && got.blank,
+          JSON.stringify(got),
+        )
+        check('welcome arm: the Keep it pill shows on the first new tab', got.pill.includes('Keep it'), got.pill)
+        const after = await marksNow()
+        check('welcome arm: looking writes nothing and no reveal mark appears', (await board()).length === 0 && !after.reveal && after.fresh, JSON.stringify(after))
+        await w1.close()
+        // The pill is for the first 3 new tabs.
+        const pills = []
+        for (let i = 2; i <= 4; i++) {
+          const w = await openNtp(() => !!document.querySelector('[data-welcome="import"] label'))
+          await sleep(400)
+          pills.push(await w.evaluate(() => !!document.querySelector('[data-keep-hint]')))
+          await w.close()
+        }
+        check('welcome arm: the Keep it pill shows on tabs 2 and 3 and is gone on the 4th', JSON.stringify(pills) === JSON.stringify([true, true, false]), JSON.stringify(pills))
+
+        // Bringing the bar in from the welcome screen works as it did before the reveal.
+        const w5 = await openNtp(() => !!document.querySelector('[data-welcome="import"] label'))
+        const pressed = await w5.evaluate(() => {
+          const b = [...document.querySelectorAll('[data-welcome="import"] button')].find((x) => x.textContent.trim() === 'Copy 5 links')
+          b?.click()
+          return b?.textContent.trim() ?? null
+        })
+        const copied = await until(w5, () => !document.querySelector('[data-welcome]') && !!document.querySelector('main h1'), null, 15000)
+        const made = await board()
+        check(
+          'welcome arm: the import button copies the ticked bar into a space, with no reveal sheet',
+          !!pressed && copied && made.length === 1 && made[0].stacks.reduce((n, s) => n + s.urls.length, 0) === 5 && !(await w5.evaluate(() => !!document.querySelector('[data-reveal-finish]'))),
+          JSON.stringify({ pressed, made }),
+        )
+        await w5.close()
+        await emptyBoard()
+      }
+
+      await control.evaluate(async () => {
+        await chrome.storage.local.remove(['stackboardReveal', 'stackboardFresh'])
+        localStorage.removeItem('stackable:keepHintShown')
+      })
+      const even = await askWorker(control, { type: 'e2e-installed-at', at: EVEN })
+      const evenMarks = await marksNow()
+      check(
+        'first-run split: an install on an even Pacific date is in the reveal arm, with both marks',
+        even?.arm === want(even, 'reveal') && evenMarks.fresh && evenMarks.reveal === (even?.arm === 'reveal'),
+        JSON.stringify({ even, evenMarks }),
+      )
+      if (even?.arm === 'reveal') {
+        const v1 = await openNtp(() => !!document.querySelector('[data-reveal-stack]') || !!document.querySelector('[data-welcome]'))
+        const got = await v1.evaluate(() => ({
+          reveal: !!document.querySelector('[data-reveal-stack]'),
+          welcome: !!document.querySelector('[data-welcome]'),
+          pill: !!document.querySelector('[data-keep-hint]'),
+        }))
+        check('reveal arm: the same bookmarks open on the reveal, with no floating pill', got.reveal && !got.welcome && !got.pill, JSON.stringify(got))
+        await v1.close()
+      }
+      // A later worker start or new tab never moves an install to the other arm: the mark is only written at install.
+      const kept = await marksNow()
+      check('first-run split: the arm stays as the install set it', kept.reveal === (even?.arm === 'reveal'), JSON.stringify(kept))
+      await control.evaluate(() => chrome.storage.local.remove(['stackboardReveal', 'stackboardFresh']))
+    }
 
     // 0.9.9: without a reveal the Keep it pill sits in the flow, above the search bar and clear of it.
     await control.evaluate(() => {

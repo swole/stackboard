@@ -3558,6 +3558,75 @@ import { WHATS_NEW_097, whatsNew097 } from '../src/lib/whatsNewPlan'
   eq('reveal copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
 }
 
+// ---------- 0.9.14: reveal or welcome, by install date (revealPlan.ts) ----------
+import { REVEAL_SPLIT, firstRunArm, pacificDate } from '../src/lib/revealPlan'
+{
+  const HOUR = 3600000
+  const ymd = (at: number) => {
+    const d = pacificDate(at)
+    return `${d.year}-${d.month}-${d.day}`
+  }
+  // The switch may name one arm in a later release; these checks hold for all three values.
+  eq('first-run split: the switch is split, reveal or welcome', ['split', 'reveal', 'welcome'].includes(REVEAL_SPLIT), true)
+  // Winter is UTC-8: the Pacific day turns at 08:00 UTC.
+  eq('first-run split: a Pacific date in winter turns at 08:00 UTC', [
+    ymd(Date.UTC(2026, 11, 10, 7, 59)),
+    ymd(Date.UTC(2026, 11, 10, 8, 0)),
+    ymd(Date.UTC(2027, 0, 1, 7, 59)),
+    ymd(Date.UTC(2027, 0, 1, 8, 0)),
+  ], ['2026-12-9', '2026-12-10', '2026-12-31', '2027-1-1'])
+  // Summer is UTC-7: the day turns at 07:00 UTC.
+  eq('first-run split: a Pacific date in summer turns at 07:00 UTC', [
+    ymd(Date.UTC(2027, 6, 4, 6, 59)),
+    ymd(Date.UTC(2027, 6, 4, 7, 0)),
+  ], ['2027-7-3', '2027-7-4'])
+  // 2027: daylight time starts Sun 14 Mar at 2:00 (10:00 UTC) and ends Sun 7 Nov at 2:00 (09:00 UTC).
+  eq('first-run split: the day after each clock change turns at the new offset', [
+    ymd(Date.UTC(2027, 2, 14, 7, 59)), // 23:59 PST on the 13th
+    ymd(Date.UTC(2027, 2, 14, 8, 0)), // 00:00 PST on the 14th
+    ymd(Date.UTC(2027, 2, 15, 6, 59)), // 23:59 PDT on the 14th
+    ymd(Date.UTC(2027, 2, 15, 7, 0)), // 00:00 PDT on the 15th
+    ymd(Date.UTC(2027, 10, 7, 6, 59)), // 23:59 PDT on the 6th
+    ymd(Date.UTC(2027, 10, 7, 7, 0)), // 00:00 PDT on the 7th
+    ymd(Date.UTC(2027, 10, 8, 7, 59)), // 23:59 PST on the 7th
+    ymd(Date.UTC(2027, 10, 8, 8, 0)), // 00:00 PST on the 8th
+  ], ['2027-3-13', '2027-3-14', '2027-3-14', '2027-3-15', '2027-11-6', '2027-11-7', '2027-11-7', '2027-11-8'])
+  // Every hour from Dec 2026 to the end of 2028 against the runtime's own time zone data.
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: 'numeric', day: 'numeric' })
+  const intl = (at: number) => {
+    const p = Object.fromEntries(fmt.formatToParts(at).map((x) => [x.type, x.value]))
+    return `${p.year}-${p.month}-${p.day}`
+  }
+  const off: string[] = []
+  for (let at = Date.UTC(2026, 11, 1); at < Date.UTC(2029, 0, 1) && off.length < 5; at += HOUR) {
+    if (ymd(at) !== intl(at)) off.push(new Date(at).toISOString())
+  }
+  eq('first-run split: the Pacific date matches the time zone data every hour through 2028', off, [])
+
+  eq('first-run split: even Pacific dates get the reveal, odd dates the welcome', [
+    firstRunArm(Date.UTC(2026, 11, 10, 20), 'split'), // 10 Dec, noon
+    firstRunArm(Date.UTC(2026, 11, 11, 20), 'split'), // 11 Dec, noon
+    firstRunArm(Date.UTC(2026, 11, 10, 7, 59), 'split'), // still 9 Dec in Pacific time
+    firstRunArm(Date.UTC(2026, 11, 11, 7, 59), 'split'), // still 10 Dec
+    firstRunArm(Date.UTC(2026, 11, 31, 20), 'split'),
+    firstRunArm(Date.UTC(2027, 0, 1, 20), 'split'), // the 31st and the 1st are both odd
+    firstRunArm(Date.UTC(2027, 0, 2, 20), 'split'),
+  ], ['reveal', 'welcome', 'welcome', 'reveal', 'welcome', 'welcome', 'reveal'])
+  // A computer east of the date line installs on its own 11th, which is still the 10th in Pacific time.
+  eq('first-run split: the arm follows the Pacific date wherever the computer is', firstRunArm(Date.UTC(2026, 11, 11, 1), 'split'), 'reveal')
+  eq('first-run split: the switch forces one arm for every date', [
+    firstRunArm(Date.UTC(2026, 11, 10, 20), 'welcome'),
+    firstRunArm(Date.UTC(2026, 11, 11, 20), 'welcome'),
+    firstRunArm(Date.UTC(2026, 11, 10, 20), 'reveal'),
+    firstRunArm(Date.UTC(2026, 11, 11, 20), 'reveal'),
+  ], ['welcome', 'welcome', 'reveal', 'reveal'])
+  eq('first-run split: the default follows the shipped switch', firstRunArm(Date.UTC(2026, 11, 11, 20)), REVEAL_SPLIT === 'split' ? 'welcome' : REVEAL_SPLIT)
+  eq('first-run split: an unreadable time gets the reveal', firstRunArm(NaN, 'split'), 'reveal')
+  let reveal = 0
+  for (let d = 1; d <= 28; d++) if (firstRunArm(Date.UTC(2027, 1, d, 20), 'split') === 'reveal') reveal++
+  eq('first-run split: a 28-day month splits evenly', reveal, 14)
+}
+
 // ---------- 0.9.10: Your 2026 in Stackboard (wrappedPlan.ts) ----------
 import {
   NO_MARKER,

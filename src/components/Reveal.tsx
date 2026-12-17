@@ -34,6 +34,8 @@ import { useAppearance } from '../store/useAppearance'
  * The empty board (0.9.9). A fresh install with bookmarks to bring gets the reveal: its board, already
  * laid out from the bookmarks bar, and one button to keep it. Everyone else, and anyone who asks for
  * the full list, gets the welcome screen (Welcome.tsx).
+ * 0.9.14: an install in the welcome arm (revealPlan.ts firstRunArm) never had the reveal mark, so it
+ * lands on the welcome screen here like any install with no reveal due.
  */
 export function FirstRun() {
   const sources = useImportSources()

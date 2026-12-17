@@ -9,6 +9,7 @@ import { readCompany, readLocks, watchCompany } from './lib/company'
 import { goEntries, goSuggestions, looksLikeUrl, rankGo, searchDisposition, type GoEntry } from './lib/goLinks'
 import { forgetTab, noteActivated, startTabSeen } from './lib/tabSeen'
 import { PACKED_VERSION, SEARCH_BAR_VERSION, settingsAfterUpdate } from './lib/appearance'
+import { REVEAL_SPLIT, firstRunArm, type FirstRunArm } from './lib/revealPlan'
 
 // Service worker (0.4.0).
 // 1. On a fresh install, open a new tab so people land on Stackboard straight away: the welcome
@@ -93,6 +94,26 @@ async function startReverseTrial(): Promise<void> {
   await chrome.storage.sync.set({ [TRIAL_KEY]: { startedAt: Date.now(), auto: true } })
 }
 
+/**
+ * 12. A fresh install's marks. FRESH_KEY brings the "Keep it" pill. 0.9.9: REVEAL_KEY opens the first
+ *     new tabs on the reveal, a preview of the board the person's own bookmarks make.
+ *     0.9.14: only in the reveal arm (firstRunArm in lib/revealPlan.ts: even US Pacific install
+ *     dates, or everyone when REVEAL_SPLIT says so). The welcome arm gets no reveal mark, so its
+ *     empty board is the welcome screen with the pill. This is the only place the arm is decided:
+ *     the mark, set or not, is the arm from here on.
+ */
+async function markInstall(at: number): Promise<FirstRunArm> {
+  const arm = firstRunArm(at)
+  const now = Date.now()
+  if (arm === 'reveal') {
+    await chrome.storage.local.set({ [FRESH_KEY]: now, [REVEAL_KEY]: now })
+  } else {
+    await chrome.storage.local.set({ [FRESH_KEY]: now })
+    await chrome.storage.local.remove(REVEAL_KEY)
+  }
+  return arm
+}
+
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
   // 4. (0.7.0) An update from a version before Pro marks an early user: to-do lists stay free
   //    and Pro costs the early price. The mark syncs, so their other computers know too.
@@ -108,10 +129,7 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
     return
   }
   if (reason !== chrome.runtime.OnInstalledReason.INSTALL) return
-  // 0.9.9: REVEAL_KEY opens the first new tabs on the reveal, a preview of the board the person's
-  // own bookmarks make (lib/revealPlan.ts).
-  const now = Date.now()
-  void chrome.storage.local.set({ [FRESH_KEY]: now, [REVEAL_KEY]: now }).then(() => chrome.tabs.create({}))
+  void markInstall(Date.now()).then(() => chrome.tabs.create({}))
   void startReverseTrial().catch(() => {})
   // Give Pro, get Pro: a friend's invite page, still open from before the install, loads again and
   // can now hand its code over (lib/refHandoff.ts).
@@ -152,6 +170,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       msg.whatsNew097 === true ? markWhatsNew097(msg.previousVersion) : null,
     ])
       .then(() => reply({ ok: true }), (err) => reply({ error: String(err) }))
+    return true
+  }
+  // 12. (0.9.14) The e2e suite plays an install at a given moment here: the same marks the install
+  //     step writes, without the new tab. Unpacked builds only.
+  if (msg?.type === 'e2e-installed-at' && typeof msg.at === 'number' && !('update_url' in chrome.runtime.getManifest())) {
+    markInstall(msg.at).then((arm) => reply({ arm, split: REVEAL_SPLIT }), (err) => reply({ error: String(err) }))
     return true
   }
   if (msg?.type !== 'stash' || typeof msg.windowId !== 'number') return
