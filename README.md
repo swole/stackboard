@@ -6,9 +6,9 @@ Your Chrome bookmarks as a board on the new tab page. Spaces down the side, stac
 
 ![A Stackboard board in Catppuccin Mocha over a dusk wallpaper: a Work space with Daily, Design, Dashboards and Docs stacks](docs/mocha.png)
 
-## Leaving Arc?
+## Coming from Arc?
 
-Arc stops working on December 22. Stackboard reads Arc's sidebar file (`StorableSidebar.json`) or its `Arc Data Export.md` on your computer and rebuilds your spaces, pinned tabs and Favorites as a board in Chrome, Edge or Brave.
+Arc shut down on December 22, 2026. Your spaces may still be in a file on your computer, and Stackboard can read it without Arc: pick the sidebar file (`StorableSidebar.json`), or an `Arc Data Export.md` you saved earlier, and it rebuilds your spaces, pinned tabs and Favorites as a board in Chrome, Edge or Brave.
 
 Rather not install anything? The [free Arc converter](https://getstackboard.com/tools/arc-bookmarks-export) turns the same files into a bookmarks file that Chrome, Edge, Firefox and Safari can import. It runs in your browser and the file never leaves your computer.
 
