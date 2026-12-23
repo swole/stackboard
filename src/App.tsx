@@ -407,7 +407,7 @@ export default function App() {
         <UndoToast />
         <RevealFinish />
         <RatingPrompt />
-        <WhatsNew />
+        <WhatsNew welcoming={welcoming} />
         <TrialEndCard />
         <ReverseTrialCard welcoming={welcoming} />
         <WhyNotCard welcoming={welcoming} />

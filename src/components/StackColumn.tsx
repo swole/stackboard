@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ExternalLink, FolderInput, FolderPlus, GripVertical, Link2, ListChecks, Lock, MoreVertical, Palette, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ExternalLink, FolderInput, FolderPlus, GripVertical, ListChecks, Lock, MoreVertical, Palette, Pencil, Plus, Share2, Trash2 } from 'lucide-react'
 import { shareStack } from '../lib/share'
 import type { Stack } from '../lib/types'
 import { useStackableStore } from '../store/useStackableStore'
@@ -43,6 +43,8 @@ export function StackColumn({ stack }: Props) {
   const readOnly = !!stack.readOnly
   // Teams T8: the import and export lock also covers sharing a stack as a link.
   const shareLocked = useStackableStore((s) => !!s.tree?.company?.lock.importExport)
+  // `count` takes in the folders' links: a stack holding only folders can be shared too.
+  const canShare = !readOnly && !todo && count > 0 && !shareLocked
   const { list, change } = useTodoList(todo?.id ?? null)
   // Stack colours (Pro, 0.9.0) show while Pro or the trial is on; the "Colour and icon" dialog
   // shows its pick on its stack while it's open, which is how a free user tries one.
@@ -108,7 +110,7 @@ export function StackColumn({ stack }: Props) {
         showToast({ verb: "Couldn't copy", title: 'the share link', detail: 'Click the page first, then try again.', duration: 6000 })
         return
       }
-      showToast({ verb: 'Link copied:', title: made.title, detail: made.detail, duration: 7000 })
+      showToast({ verb: 'Link copied:', title: made.title, duration: 9000, note: { text: made.detail } })
     } catch (err) {
       reportError(`share ${stack.title}`, err)
     }
@@ -168,6 +170,19 @@ export function StackColumn({ stack }: Props) {
           <span className="text-xs text-faint" aria-label={plural(open, 'to-do') + ' left'}>
             {open}
           </span>
+        )}
+        {/* 0.9.15: sharing had only its menu item, and few people found it. The button takes room only
+            while shown (hover, keyboard focus, touch), so titles keep their width at rest. */}
+        {canShare && (
+          <button
+            onClick={() => void onShare()}
+            data-share-button
+            className="-ml-1.5 w-0 shrink-0 overflow-hidden rounded text-faint opacity-0 hover:bg-card/60 hover:text-fg focus-visible:ml-0 focus-visible:w-auto focus-visible:p-0.5 focus-visible:opacity-100 group-hover/stack:ml-0 group-hover/stack:w-auto group-hover/stack:p-0.5 group-hover/stack:opacity-100 pointer-coarse:ml-0 pointer-coarse:w-auto pointer-coarse:p-0.5 pointer-coarse:opacity-100"
+            aria-label={`Share ${stack.title} as a link`}
+            title="Share this stack as a link"
+          >
+            <Share2 className="h-4 w-4" />
+          </button>
         )}
         {!todo && (
           <button
@@ -249,8 +264,7 @@ export function StackColumn({ stack }: Props) {
                   New folder
                 </button>
               )}
-              {/* `count` takes in the folders' links: a stack holding only folders can be shared too. */}
-              {!todo && count > 0 && !shareLocked && (
+              {canShare && (
                 <button
                   onClick={() => {
                     setMenuOpen(false)
@@ -259,7 +273,7 @@ export function StackColumn({ stack }: Props) {
                   data-share-stack
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-fg hover:bg-hover"
                 >
-                  <Link2 className="h-3.5 w-3.5" />
+                  <Share2 className="h-3.5 w-3.5" />
                   Share as a link
                 </button>
               )}

@@ -49,10 +49,11 @@ async function keepOldBoardLooks(previousVersion: string): Promise<void> {
   if (next) await chrome.storage.local.set({ [APPEARANCE_KEY]: next })
 }
 
-// Keep in sync with WHATS_NEW_080_KEY, WHATS_NEW_090_KEY and WHATS_NEW_097_KEY in src/components/WhatsNew.tsx.
+// Keep in sync with WHATS_NEW_080_KEY, WHATS_NEW_090_KEY, WHATS_NEW_097_KEY and WHATS_NEW_0915_KEY in src/components/WhatsNew.tsx.
 const WHATS_NEW_080_KEY = 'whatsNew080'
 const WHATS_NEW_090_KEY = 'whatsNew090'
 const WHATS_NEW_097_KEY = 'whatsNew097'
+const WHATS_NEW_0915_KEY = 'whatsNew0915'
 
 /** 8. (0.8.0) An update from before 0.8.0 marks this computer for the 0.8.0 what's-new note. */
 async function markWhatsNew080(previousVersion: string): Promise<void> {
@@ -70,6 +71,12 @@ async function markWhatsNew090(previousVersion: string): Promise<void> {
 async function markWhatsNew097(previousVersion: string): Promise<void> {
   if (compareVersions(previousVersion, '0.9.7') >= 0) return
   await chrome.storage.local.set({ [WHATS_NEW_097_KEY]: { from: previousVersion, at: Date.now() } })
+}
+
+/** 13. (0.9.15) An update from before 0.9.15 marks this computer for the 0.9.15 what's-new note. */
+async function markWhatsNew0915(previousVersion: string): Promise<void> {
+  if (compareVersions(previousVersion, '0.9.15') >= 0) return
+  await chrome.storage.local.set({ [WHATS_NEW_0915_KEY]: { from: previousVersion, at: Date.now() } })
 }
 
 // Keep in sync with TRIAL and KEY in src/lib/pro.ts.
@@ -126,6 +133,7 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
     if (previousVersion) void markWhatsNew080(previousVersion).catch(() => {})
     if (previousVersion) void markWhatsNew090(previousVersion).catch(() => {})
     if (previousVersion) void markWhatsNew097(previousVersion).catch(() => {})
+    if (previousVersion) void markWhatsNew0915(previousVersion).catch(() => {})
     return
   }
   if (reason !== chrome.runtime.OnInstalledReason.INSTALL) return
@@ -161,13 +169,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // 7. (0.8.0) The e2e suite plays an update from an older version here: the same step the
   //    update runs. Unpacked builds only (a store build always has an update_url).
   //    `whatsNew: true` also plays the what's-new mark, which the other update tests leave out
-  //    (`whatsNew090` and, since 0.9.7, `whatsNew097` play those notes' marks).
+  //    (`whatsNew090` and, since 0.9.7, `whatsNew097`, since 0.9.15 `whatsNew0915` play those notes' marks).
   if (msg?.type === 'e2e-updated-from' && typeof msg.previousVersion === 'string' && !('update_url' in chrome.runtime.getManifest())) {
     Promise.all([
       keepOldBoardLooks(msg.previousVersion),
       msg.whatsNew === true ? markWhatsNew080(msg.previousVersion) : null,
       msg.whatsNew090 === true ? markWhatsNew090(msg.previousVersion) : null,
       msg.whatsNew097 === true ? markWhatsNew097(msg.previousVersion) : null,
+      msg.whatsNew0915 === true ? markWhatsNew0915(msg.previousVersion) : null,
     ])
       .then(() => reply({ ok: true }), (err) => reply({ error: String(err) }))
     return true

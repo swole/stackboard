@@ -50,5 +50,13 @@
     root.setAttribute('data-bg', wallpaper ? 'wallpaper' : a.bg === 'gradient' || a.bg === 'image' ? a.bg : 'solid')
     root.setAttribute('data-gradient', a.gradient === 2 || a.gradient === 3 ? String(a.gradient) : '1')
     if (wallpaper) root.setAttribute('data-wallpaper', wallpaper)
+
+    // 0.9.15: the person's own page title (Settings > New tab), from the copy lib/newTab.ts writes.
+    try {
+      var tab = JSON.parse(localStorage.getItem('stackable:newTab') || 'null')
+      if (tab && typeof tab.title === 'string' && tab.title) document.title = tab.title
+    } catch (e) {
+      // no copy: the title in newtab.html stands
+    }
   }
 })()

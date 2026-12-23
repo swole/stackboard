@@ -6,7 +6,8 @@ import { recordOpen } from '../lib/opens'
 import { usePro } from '../lib/pro'
 import { hasPro } from '../lib/proPlan'
 import { typingInField } from '../lib/shortcuts'
-import { openHere, openInNewTab } from '../lib/tabs'
+import { useNewTab } from '../lib/newTab'
+import { openInNewTab, openLink } from '../lib/tabs'
 import { displayTitle } from '../lib/title'
 import { useStackableStore } from '../store/useStackableStore'
 import { useAppearance } from '../store/useAppearance'
@@ -113,7 +114,7 @@ export function CommandBar() {
     else {
       recordOpen(item.bookmark.url)
       if (background) void openInNewTab(item.bookmark.url)
-      else void openHere(item.bookmark.url, store.openTabs)
+      else void openLink(item.bookmark.url, store.openTabs, useNewTab.getState().linksInNewTab)
     }
   }
 

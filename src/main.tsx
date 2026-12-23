@@ -10,6 +10,7 @@ import { initArchive } from './lib/autoArchive'
 import { initToday } from './lib/today'
 import { initSchedule } from './lib/spaceSchedule'
 import { initTodayStrip } from './lib/todayStrip'
+import { initNewTab } from './lib/newTab'
 
 // Dev server only: lets the browser console poke the store (fake open tabs, toasts).
 if (import.meta.env.DEV) {
@@ -32,6 +33,9 @@ initToday()
 // Pro (0.9.0): the Today strip and the spaces that open by time.
 initTodayStrip()
 initSchedule()
+
+// Settings > New tab (0.9.15): links in a new tab, and the page's own title.
+initNewTab()
 
 // A failed bookmark write must never look like "nothing happened" (a Brave user on r/startpages,
 // 2026-10-11, clicked New space and a starter pack with no effect). Show the error so people can

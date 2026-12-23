@@ -89,11 +89,14 @@ export function findOpenTab(index: OpenTabIndex | null, url: string): OpenTab | 
   return index.exact.get(k.key) ?? (k.isRoot ? (index.byHost.get(k.host) ?? null) : null)
 }
 
-/** Focus the tab, then close this new-tab page if it was only opened to get there. */
-export async function switchToTab(tab: OpenTab): Promise<void> {
+/**
+ * Focus the tab, then close this new-tab page if it was only opened to get there. `keepBoard`
+ * (0.9.15) leaves it open, for people who have links open in a new tab.
+ */
+export async function switchToTab(tab: OpenTab, keepBoard = false): Promise<void> {
   await chrome.tabs.update(tab.id, { active: true })
   await chrome.windows.update(tab.windowId, { focused: true })
-  if (history.length <= 1) {
+  if (!keepBoard && history.length <= 1) {
     const current = await chrome.tabs.getCurrent()
     if (current?.id != null && current.id !== tab.id) await chrome.tabs.remove(current.id)
   }

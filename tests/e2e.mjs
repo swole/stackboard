@@ -3415,7 +3415,7 @@ try {
     const exportShown = await locked.evaluate(() => !!document.querySelector('[data-export-button]'))
     await locked.evaluate(() => document.querySelector('main [aria-label^="Stack options"], main button[aria-haspopup="menu"]')?.click())
     await sleep(300)
-    const shareShown = await locked.evaluate(() => !!document.querySelector('[data-share-stack]'))
+    const shareShown = await locked.evaluate(() => !!document.querySelector('[data-share-stack], [data-share-button]'))
     check('teams2: the import/export lock hides Export and Share as a link', !exportShown && !shareShown, JSON.stringify({ exportShown, shareShown }))
     await control.evaluate(async () => {
       await chrome.storage.session.set({ 'shareAdd:locktest00001': { stack: { title: 'Shared', links: [{ title: 'A', url: 'https://example.com/a' }] }, at: Date.now() } })
@@ -7120,6 +7120,409 @@ try {
     await sleep(400)
   }
 
+  // ---------- 0.9.15: links in a new tab, the page's title, the share button ----------
+  {
+    const until = async (page, fn, arg, ms = 8000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const isBoard = (u) => u.startsWith(`chrome-extension://${extId}/`) || u.startsWith('chrome://newtab')
+    for (const pg of await browser.pages()) if (pg !== control && isBoard(pg.url())) await pg.close().catch(() => {})
+
+    const made = await control.evaluate(async () => {
+      const root = (await chrome.bookmarks.getChildren('2')).find((k) => k.title === 'Stackboard' && !k.url)
+      const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url })
+      const space = await mk(root.id, '🚪 Door test')
+      const links = await mk(space.id, 'Reading list')
+      await mk(links.id, 'Door alpha', 'https://example.com/?door=alpha')
+      await mk(links.id, 'Door beta', 'https://example.com/?door=beta')
+      await mk(links.id, 'Door delta', 'https://example.com/?door=delta')
+      const folder = await mk(links.id, 'Inside')
+      await mk(folder.id, 'Door gamma', 'https://example.com/?door=gamma')
+      const empty = await mk(space.id, 'Nothing yet')
+      const todo = await mk(space.id, 'Chores')
+      await mk(todo.id, 'Stackboard to-do list', 'https://getstackboard.com/todo#door0915list')
+      const was = { last: localStorage.getItem('stackable:lastSpaceId'), folders: localStorage.getItem('stackable:openFolders') }
+      localStorage.setItem('stackable:lastSpaceId', space.id)
+      localStorage.setItem('stackable:openFolders', JSON.stringify([folder.id]))
+      return { space: space.id, links: links.id, empty: empty.id, todo: todo.id, was }
+    })
+    const doorTabs = () =>
+      control.evaluate(async () => (await chrome.tabs.query({})).filter((t) => (t.pendingUrl || t.url || '').includes('?door=')).map((t) => ({ id: t.id, active: t.active, door: (t.pendingUrl || t.url).split('?door=')[1] })))
+    const doorOpen = async (door, ms = 8000) => {
+      for (let t = 0; t < ms; t += 150) {
+        const hit = (await doorTabs()).filter((x) => x.door === door)
+        if (hit.length) return hit
+        await sleep(150)
+      }
+      return []
+    }
+    const closeDoors = async () => {
+      const ids = (await doorTabs()).map((t) => t.id)
+      if (ids.length) await control.evaluate((x) => chrome.tabs.remove(x), ids)
+      await sleep(500)
+    }
+    const spot = (page, text) =>
+      page.evaluate((t) => {
+        const r = [...document.querySelectorAll('a[href^="http"]')].find((x) => x.textContent.includes(t)).getBoundingClientRect()
+        return { x: r.x + 40, y: r.y + r.height / 2 }
+      }, text)
+    const clickLink = async (page, text, opts) => {
+      const at = await spot(page, text)
+      await page.mouse.click(at.x, at.y, opts)
+    }
+    const targets = (page) => page.evaluate(() => [...new Set([...document.querySelectorAll('a[href*="?door="]')].map((a) => a.target))].join('|'))
+    const openSettings = async (page) => {
+      await page.evaluate(() => [...document.querySelectorAll('aside button')].find((b) => b.textContent.trim() === 'Settings')?.click())
+      return until(page, () => !!document.querySelector('[data-new-tab-settings]'))
+    }
+
+    let page = await openNtp()
+    await page.bringToFront()
+    await until(page, () => document.querySelectorAll('a[href*="?door="]').length === 4)
+    const offAtFirst = await targets(page)
+    await openSettings(page)
+    const first = await page.evaluate(() => ({
+      checked: document.querySelector('[data-links-new-tab]').checked,
+      title: document.querySelector('[data-tab-title]').value,
+      hint: document.querySelector('[data-tab-title]').placeholder,
+      page: document.title,
+    }))
+    check('new tab: Settings has both, off and empty by default, and links open in place', offAtFirst === '' && first.checked === false && first.title === '' && first.hint === 'Stackboard' && first.page === 'Stackboard', JSON.stringify({ offAtFirst, ...first }))
+
+    // A second board open meanwhile follows both settings.
+    const other = await openNtp()
+    await page.bringToFront()
+    await page.evaluate(() => document.querySelector('[data-links-new-tab]').click())
+    const synced = await until(control, async () => (await chrome.storage.sync.get('linksNewTab')).linksNewTab?.on === true)
+    check('new tab: the tick is saved in sync, and another open board follows', synced && (await until(other, () => [...document.querySelectorAll('a[href*="?door="]')].every((a) => a.target === '_blank'))) && (await targets(page)) === '_blank')
+
+    // ---------- the page's title ----------
+    await page.focus('[data-tab-title]')
+    await page.keyboard.type('  My   board ')
+    const typed = await page.evaluate(() => ({ field: document.querySelector('[data-tab-title]').value, page: document.title }))
+    const titleSynced = await until(control, async () => (await chrome.storage.sync.get('tabTitle')).tabTitle?.text === 'My board')
+    const followed = await until(other, () => document.title === 'My board')
+    await page.keyboard.press('Enter')
+    const tidied = await page.evaluate(() => document.querySelector('[data-tab-title]').value)
+    check('tab title: shows as you type, trimmed, saved in sync, and another open board follows', typed.field === '  My   board ' && typed.page === 'My board' && titleSynced && followed && tidied === 'My board', JSON.stringify({ typed, titleSynced, followed, tidied }))
+    await page.screenshot({ path: path.join(SHOTS, '915-settings.png') })
+    await other.close()
+    await page.close()
+
+    // Up before the app's own scripts run, so the tab never flashes "Stackboard": readyState turns
+    // interactive before deferred module scripts do anything.
+    page = await openNtp()
+    await page.evaluateOnNewDocument(() => {
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState === 'interactive') window.__titleAtParse = document.title
+      })
+    })
+    await page.reload()
+    await until(page, () => document.querySelectorAll('a[href*="?door="]').length === 4)
+    const parsed = await page.evaluate(() => ({ early: window.__titleAtParse, now: document.title }))
+    check('tab title: a new tab carries it before the app loads', parsed.early === 'My board' && parsed.now === 'My board', JSON.stringify(parsed))
+    await page.close()
+
+    // Saved for good even when the page goes away right after the last key: with Enter, and without.
+    page = await openNtp()
+    await page.bringToFront()
+    const typeTitle = async (text) => {
+      await openSettings(page)
+      await page.focus('[data-tab-title]')
+      await page.keyboard.down('Control')
+      await page.keyboard.press('KeyA')
+      await page.keyboard.up('Control')
+      await page.keyboard.type(text)
+    }
+    const afterReload = async () => {
+      await page.reload()
+      await sleep(1000) // time for sync's answer to land
+      return page.evaluate(async () => ({ page: document.title, sync: (await chrome.storage.sync.get('tabTitle')).tabTitle?.text ?? null }))
+    }
+    await typeTitle('Entered')
+    await page.keyboard.press('Enter')
+    const entered1 = await afterReload()
+    await typeTitle('Left')
+    const left = await afterReload()
+    check('tab title: Enter saves at once, and so does leaving the page', entered1.page === 'Entered' && entered1.sync === 'Entered' && left.page === 'Left' && left.sync === 'Left', JSON.stringify({ entered1, left }))
+
+    // Enter that accepts a Japanese, Chinese or Korean word stays in the field; a plain Enter leaves it.
+    await openSettings(page)
+    await page.focus('[data-tab-title]')
+    const pressEnter = (isComposing) =>
+      page.evaluate((c) => {
+        const f = document.querySelector('[data-tab-title]')
+        f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: c }))
+        return document.activeElement === f
+      }, isComposing)
+    const composing = await pressEnter(true)
+    const plainEnter = await pressEnter(false)
+    check('tab title: Enter that accepts an IME word stays in the field', composing && !plainEnter, JSON.stringify({ composing, plainEnter }))
+
+    // Sync refuses the write: both settings go back to what is saved, and the board says so.
+    await page.evaluate(() => {
+      for (const k of ['set', 'remove']) Object.defineProperty(chrome.storage.sync, k, { value: () => Promise.reject(new Error('QUOTA_BYTES quota exceeded')), configurable: true, writable: true })
+      document.querySelector('[data-links-new-tab]').click()
+    })
+    const tickBack = await until(page, () => document.querySelector('[data-links-new-tab]').checked && JSON.parse(localStorage.getItem('stackable:newTab')).links === true, null, 3000)
+    const tickSaid = await page.evaluate(() => document.querySelector('.toast')?.textContent ?? '')
+    await page.focus('[data-tab-title]')
+    await page.keyboard.type(' refused')
+    await page.keyboard.press('Enter')
+    const titleBack = await until(page, () => document.title === 'Left' && document.querySelector('[data-tab-title]').value === 'Left' && JSON.parse(localStorage.getItem('stackable:newTab')).title === 'Left', null, 3000)
+    const titleSaid = await page.evaluate(() => document.querySelector('.toast')?.textContent ?? '')
+    // Refused while the field is still being typed in: it keeps the words until it's left, then shows what is saved.
+    await page.focus('[data-tab-title]')
+    await page.keyboard.type(' again')
+    await until(page, () => document.title === 'Left', null, 3000)
+    const midway = await page.evaluate(() => document.querySelector('[data-tab-title]').value)
+    await page.keyboard.press('Enter')
+    await sleep(300)
+    const leftField = await page.evaluate(() => document.querySelector('[data-tab-title]').value)
+    check('tab title: refused while typing, the field shows the saved title once left', midway === 'Left again' && leftField === 'Left', JSON.stringify({ midway, leftField }))
+    check("new tab: a write sync refuses puts the setting back and says it couldn't be saved", tickBack && titleBack && tickSaid.includes("Couldn't save") && titleSaid.includes("Couldn't save") && titleSaid.includes('quota'), JSON.stringify({ tickBack, titleBack, tickSaid, titleSaid }))
+    await page.close()
+
+    // ---------- links in a new tab ----------
+    page = await openNtp() // a fresh new tab, the kind that used to be replaced
+    await page.bringToFront()
+    await until(page, () => document.querySelectorAll('a[href*="?door="]').length === 4)
+    const stays = async (p) => isBoard(p.url()) && !p.isClosed()
+    await clickLink(page, 'Door alpha')
+    const alpha = await doorOpen('alpha')
+    check('new tab: a plain click opens the link in a new tab in front, and the board stays', alpha.length === 1 && alpha[0].active && (await stays(page)), JSON.stringify(alpha))
+
+    await page.bringToFront()
+    await until(page, () => !![...document.querySelectorAll('a')].find((a) => a.textContent.includes('Door alpha'))?.textContent.includes('open in a tab'))
+    await clickLink(page, 'Door alpha')
+    await sleep(900)
+    const again = (await doorTabs()).filter((t) => t.door === 'alpha')
+    check('new tab: a link already open switches to its tab, and the board stays', again.length === 1 && again[0].active && !page.isClosed() && (await stays(page)), JSON.stringify(again))
+
+    await page.bringToFront()
+    await clickLink(page, 'Door gamma')
+    const gamma = await doorOpen('gamma')
+    check('new tab: a link in a folder does the same', gamma.length === 1 && gamma[0].active && (await stays(page)), JSON.stringify(gamma))
+
+    await page.bringToFront()
+    await page.keyboard.down('Control')
+    await clickLink(page, 'Door beta')
+    await page.keyboard.up('Control')
+    const beta = await doorOpen('beta')
+    await closeDoors()
+    await page.bringToFront()
+    await clickLink(page, 'Door delta', { button: 'middle' })
+    const delta = await doorOpen('delta')
+    check('new tab: Ctrl+click and middle click still open in the background', beta.length === 1 && !beta[0].active && delta.length === 1 && !delta[0].active && (await stays(page)), JSON.stringify({ beta, delta }))
+
+    await closeDoors()
+    await page.bringToFront()
+    await page.keyboard.down('Shift')
+    await clickLink(page, 'Door alpha')
+    await page.keyboard.up('Shift')
+    const shifted = await doorOpen('alpha')
+    const windows = await control.evaluate(async (id) => ({ link: id ? (await chrome.tabs.get(id)).windowId : null, board: (await chrome.windows.getCurrent()).id }), shifted[0]?.id)
+    check('new tab: Shift+click still opens a new window', shifted.length === 1 && windows.link !== windows.board && (await stays(page)), JSON.stringify({ shifted, windows }))
+
+    // The command bar (Pro): Enter opens in front, Ctrl+Enter in the background.
+    await closeDoors()
+    const trialWas = await control.evaluate(async () => {
+      const was = (await chrome.storage.sync.get('proTrial')).proTrial ?? null
+      await chrome.storage.sync.set({ proTrial: { startedAt: Date.now() } })
+      return was
+    })
+    const fromBar = async (door, background) => {
+      await page.bringToFront()
+      for (let i = 0; i < 20 && !(await page.evaluate(() => !!document.querySelector('[data-command-bar]'))); i++) {
+        await page.evaluate(() => document.activeElement?.blur()) // before Pro lands the keys go to the search box
+        await page.keyboard.down('Control')
+        await page.keyboard.press('KeyK')
+        await page.keyboard.up('Control')
+        await sleep(200)
+      }
+      await page.keyboard.type(`door ${door}`)
+      await until(page, (d) => document.querySelector('[data-command-item="bookmark"][aria-selected="true"], [data-command-item][aria-selected="true"]')?.textContent.toLowerCase().includes(d), `door ${door}`)
+      if (background) await page.keyboard.down('Control')
+      await page.keyboard.press('Enter')
+      if (background) await page.keyboard.up('Control')
+      return doorOpen(door)
+    }
+    const barFront = await fromBar('gamma', false)
+    const barBack = await fromBar('delta', true)
+    check('new tab: the command bar opens its links the same way', barFront.length === 1 && barFront[0].active && barBack.length === 1 && !barBack[0].active && (await stays(page)), JSON.stringify({ barFront, barBack }))
+    await control.evaluate(async (was) => {
+      if (was) await chrome.storage.sync.set({ proTrial: was })
+      else await chrome.storage.sync.remove('proTrial')
+    }, trialWas)
+
+    // Search: Enter in the box, and a click on a result.
+    await closeDoors()
+    await page.bringToFront()
+    await page.mouse.click(120, 860)
+    await page.keyboard.press('/')
+    await page.keyboard.type('door beta')
+    await until(page, () => !!document.querySelector('[data-search-results] a[href*="?door=beta"]'))
+    const keysLine = await page.evaluate(() => document.querySelector('main header p')?.textContent ?? '')
+    check('new tab: the results header says what Ctrl+Enter still does', keysLine.includes('Enter opens it in the background'), keysLine)
+    await page.keyboard.press('Enter')
+    const entered = await doorOpen('beta')
+    await closeDoors()
+    await page.bringToFront()
+    await until(page, () => !document.querySelector('[data-search-results] a[href*="?door=beta"]')?.textContent.includes('open in a tab'))
+    await clickLink(page, 'Door beta')
+    const hit = await doorOpen('beta')
+    check('new tab: search opens its links the same way, by Enter and by click', entered.length === 1 && entered[0].active && hit.length === 1 && hit[0].active && (await stays(page)), JSON.stringify({ entered, hit }))
+    await closeDoors()
+    await page.bringToFront()
+    await page.focus('[data-board-search-input]').catch(() => {})
+    await page.keyboard.press('Escape')
+    await until(page, () => document.querySelector('main h1')?.textContent === 'Door test')
+
+    // Off again: back to replacing the new tab, and nothing left in sync.
+    await openSettings(page)
+    await page.evaluate(() => document.querySelector('[data-links-new-tab]').click())
+    await page.focus('[data-tab-title]')
+    await page.keyboard.down('Control')
+    await page.keyboard.press('KeyA')
+    await page.keyboard.up('Control')
+    await page.keyboard.press('Backspace')
+    const cleared = await until(control, async () => Object.keys(await chrome.storage.sync.get(['linksNewTab', 'tabTitle'])).length === 0)
+    const plain = await page.evaluate(() => ({ title: document.title, copy: localStorage.getItem('stackable:newTab') }))
+    check('tab title: emptied, it says Stackboard again and nothing stays saved', cleared && plain.title === 'Stackboard' && plain.copy === null, JSON.stringify(plain))
+    await page.keyboard.press('Escape')
+    await until(page, () => !document.querySelector('[role=dialog]'))
+    await clickLink(page, 'Door alpha')
+    for (let t = 0; t < 8000 && isBoard(page.url()); t += 150) await sleep(150)
+    check('new tab: switched off, a plain click opens in place as before', page.url().includes('?door=alpha') && (await doorTabs()).length === 1, page.url())
+    await page.close()
+
+    // Review finding R1-2: the privacy page lists what Chrome's sync carries, item by item.
+    {
+      const SITE = process.env.STACKABLE_SITE || path.resolve(process.env.STACKABLE_DIST ?? path.resolve(ROOT, '../dist'), '..', 'site')
+      const file = path.join(SITE, 'privacy/index.html')
+      if (!fs.existsSync(file)) console.log(`SKIP  privacy: no privacy page under ${SITE} (set STACKABLE_SITE)`)
+      else {
+        const [local, synced] = fs.readFileSync(file, 'utf8').split('These stay on your device.').map((s, i) => (i ? s.split('chrome.storage.sync')[0] : s.slice(s.lastIndexOf('A few local settings'))))
+        check('privacy: both New tab settings are in the synced list, and their copy in the local one', /links open in a new tab/.test(synced) && /tab title/.test(synced) && /New tab settings/.test(local))
+      }
+    }
+
+    // ---------- the share button ----------
+    page = await openNtp()
+    await page.bringToFront()
+    await until(page, () => document.querySelectorAll('a[href*="?door="]').length === 4)
+    await page.evaluate(() => {
+      window.__copied = null
+      navigator.clipboard.writeText = async (text) => { window.__copied = text } // headless has no real clipboard
+    })
+    const button = (p) =>
+      p.evaluate((id) => {
+        const b = document.querySelector(`#stack-${id} [data-share-button]`)
+        if (!b) return null
+        const s = getComputedStyle(b)
+        return { width: Math.round(b.getBoundingClientRect().width), opacity: s.opacity, label: b.getAttribute('aria-label') }
+      }, made.links)
+    await page.mouse.move(120, 860)
+    await sleep(300)
+    const rest = await button(page)
+    const others = await page.evaluate((ids) => ids.map((id) => !!document.querySelector(`#stack-${id}`) && !document.querySelector(`#stack-${id} [data-share-button]`)), [made.empty, made.todo])
+    const head = await page.evaluate((id) => {
+      const r = document.querySelector(`#stack-${id} h3`).getBoundingClientRect()
+      return { x: r.x + 30, y: r.y + r.height / 2 }
+    }, made.links)
+    await page.mouse.move(head.x, head.y)
+    await sleep(300)
+    const hovered = await button(page)
+    await page.screenshot({ path: path.join(SHOTS, '915-share-hover.png') })
+    check('share button: takes no room at rest and shows on hover, named after the stack', rest?.width === 0 && rest.opacity === '0' && hovered?.width === 20 && hovered.opacity === '1' && hovered.label === 'Share Reading list as a link', JSON.stringify({ rest, hovered }))
+    check('share button: an empty stack and a to-do stack have none, as in their menus', others.join() === 'true,true', JSON.stringify(others))
+
+    const at = await page.evaluate((id) => {
+      const r = document.querySelector(`#stack-${id} [data-share-button]`).getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, made.links)
+    await page.mouse.click(at.x, at.y)
+    const copied = await until(page, () => !!window.__copied && !!document.querySelector('.toast'))
+    const said = await page.evaluate(() => {
+      const note = document.querySelector('.toast [data-toast-note]')
+      return { link: window.__copied, text: document.querySelector('.toast')?.innerText.replace(/\s+/g, ' ').trim(), cut: note ? note.scrollWidth > note.clientWidth : null, buttons: document.querySelectorAll('.toast button').length }
+    })
+    check(
+      'share button: one click copies the link and says what the other person will see',
+      copied && said.link.startsWith('https://getstackboard.com/s#') && said.text === "Link copied: 4 links Its folders are shared as one flat list. Anyone with the link sees a page with the stack's name, link titles and addresses. They don't need Stackboard." && said.cut === false && said.buttons === 0,
+      JSON.stringify(said).slice(0, 400),
+    )
+    await page.screenshot({ path: path.join(SHOTS, '915-share-copied.png') })
+
+    // Keyboard: Shift+Tab from the open-all button beside it lands on it, and Enter shares.
+    await page.mouse.move(120, 860)
+    await page.evaluate((id) => {
+      window.__copied = null
+      document.querySelector(`#stack-${id} button[aria-label^="Open all"]`).focus()
+    }, made.links)
+    await page.keyboard.down('Shift')
+    await page.keyboard.press('Tab')
+    await page.keyboard.up('Shift')
+    await sleep(200)
+    const focused = await button(page)
+    const onIt = await page.evaluate(() => document.activeElement?.hasAttribute('data-share-button'))
+    await page.keyboard.press('Enter')
+    check('share button: shows on keyboard focus and Enter shares', onIt && focused?.width === 20 && focused.opacity === '1' && (await until(page, () => !!window.__copied)), JSON.stringify(focused))
+
+    // Touch: no hover there, so it's always out.
+    await page.setViewport({ width: 1024, height: 768, isMobile: true, hasTouch: true })
+    await page.reload()
+    await until(page, () => document.querySelectorAll('a[href*="?door="]').length === 4)
+    const touch = { ...(await button(page)), coarse: await page.evaluate(() => matchMedia('(pointer: coarse)').matches) }
+    check('share button: always out on a touch screen', touch.coarse && touch.width === 20 && touch.opacity === '1', JSON.stringify(touch))
+    await page.close()
+
+    // ---------- what's new in 0.9.15 ----------
+    const LS = ['stackable:whatsNew070', 'stackable:whatsNew0915', 'stackable:firstSeen']
+    const was = await control.evaluate(async (ls) => ({
+      sync: await chrome.storage.sync.get(['proEarly', 'proEarlyTodo', 'proTrial', 'proKey']),
+      ls: Object.fromEntries(ls.map((k) => [k, localStorage.getItem(k)])),
+    }), LS)
+    await control.evaluate(async () => {
+      localStorage.setItem('stackable:firstSeen', String(Date.now() - 40 * 86400000)) // past its first week
+      localStorage.setItem('stackable:whatsNew070', '-1')
+      localStorage.removeItem('stackable:whatsNew0915')
+      await chrome.storage.sync.remove(['proEarly', 'proEarlyTodo', 'proTrial', 'proKey'])
+    })
+    await sleep(400)
+    const without = await openNtp()
+    await sleep(2500)
+    const none = await without.evaluate(() => !document.querySelector('[data-whats-new-0915]'))
+    await without.close()
+    await askWorker(control, { type: 'e2e-updated-from', previousVersion: '0.9.15', whatsNew0915: true })
+    const same = await control.evaluate(async () => (await chrome.storage.local.get('whatsNew0915')).whatsNew0915 ?? null)
+    await askWorker(control, { type: 'e2e-updated-from', previousVersion: '0.9.14', whatsNew0915: true })
+    const noted = await openNtp()
+    const up = await until(noted, () => !!document.querySelector('[data-whats-new-0915]'))
+    const lines = await noted.evaluate(() => [...document.querySelectorAll('[data-whats-new-0915] li')].map((li) => li.innerText.trim()))
+    await noted.screenshot({ path: path.join(SHOTS, '915-whats-new.png') })
+    await noted.evaluate(() => [...document.querySelectorAll('[data-whats-new-0915] button')].find((b) => b.textContent.trim() === 'Got it')?.click())
+    await sleep(300)
+    const gone = await noted.evaluate(() => !document.querySelector('[data-whats-new-0915]') && localStorage.getItem('stackable:whatsNew0915') === '-1')
+    check("what's new 0.9.15: only after an update from before it, two lines, and Got it retires it", none && same === null && up && lines.length === 2 && gone, JSON.stringify({ none, same, up, lines, gone }))
+    await noted.close()
+    await control.evaluate(async (w, m) => {
+      await chrome.storage.local.remove('whatsNew0915')
+      if (Object.keys(w.sync).length) await chrome.storage.sync.set(w.sync)
+      for (const [k, v] of Object.entries(w.ls)) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)
+      const back = (k, v) => (v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v))
+      back('stackable:lastSpaceId', m.was.last)
+      back('stackable:openFolders', m.was.folders)
+      await chrome.bookmarks.removeTree(m.space)
+    }, was, made)
+    await closeDoors()
+    await control.bringToFront()
+  }
+
   // ---------- 0.9.7: the emoji picker loads nothing from outside the extension ----------
   // emoji-picker-react draws its default (Apple) emoji as images from cdn.jsdelivr.net, so opening the
   // space icon picker used to request them. Since 0.9.7 it draws the system's own emoji: opening it and
@@ -8516,6 +8919,95 @@ try {
     await sleep(800)
     const note = await control.evaluate(async () => (await chrome.storage.local.get('stackboardOpenSpace')).stackboardOpenSpace ?? null)
     check('reveal: a bankruptcy asked with keepTab closes the web tabs and opens no new tab', cert?.tabs >= 4 && ntps() === before && !!note?.bankruptcy, JSON.stringify({ cert, before, after: ntps() }))
+  }
+
+  // ---------- 0.9.15: the note waits while someone is still new ----------
+  // Review finding R1-1: an install from 0.9.14 updated within its first week, or a board still on its
+  // reveal or welcome screen, gets no 0.9.15 note, none of its three shows are used up, and the cards
+  // that would have come without it still come.
+  {
+    const DAY = 86400000
+    const until = async (page, fn, arg, ms = 8000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    for (const pg of await browser.pages()) {
+      if (pg !== control && (pg.url().startsWith(`chrome-extension://${extId}/`) || pg.url().startsWith('chrome://newtab'))) await pg.close().catch(() => {})
+    }
+    // A person `days` days in: an empty board, or one with a stack (`board`), and no older note waiting.
+    const person = (days, board, trial = false) =>
+      control.evaluate(
+        async (at, board, trial) => {
+          for (const k of await chrome.bookmarks.getChildren('2')) {
+            if (!k.url && (k.title === 'Stackboard' || k.title === 'Stackable')) await chrome.bookmarks.removeTree(k.id)
+          }
+          for (const k of await chrome.bookmarks.getChildren('1')) await chrome.bookmarks.removeTree(k.id)
+          await chrome.storage.local.remove(['stackableRootId', 'stackboardReveal', 'stackboardFresh', 'stackboardOpenSpace', 'whatsNew080', 'whatsNew090', 'whatsNew097', 'whatsNew0915'])
+          await chrome.storage.sync.remove(['proEarly', 'proEarlyTodo', 'proTrial', 'proKey'])
+          if (trial) await chrome.storage.sync.set({ proTrial: { startedAt: at, auto: true } })
+          const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url })
+          const reading = await mk('1', 'Reading')
+          for (let i = 0; i < 6; i++) await mk(reading.id, `Page ${i}`, `https://example.com/?new=${i}`)
+          if (board) {
+            const root = await mk('2', 'Stackboard')
+            const stack = await mk((await mk(root.id, '🌱 First week')).id, 'Links')
+            await mk(stack.id, 'One', 'https://example.org/?new=board')
+          }
+          for (const k of ['stackable:whatsNew0915', 'stackable:reverseTrial', 'stackable:lastSpaceId']) localStorage.removeItem(k)
+          localStorage.setItem('stackable:whatsNew070', '-1')
+          localStorage.setItem('stackable:rating', 'dismissed')
+          localStorage.setItem('stackable:firstSeen', String(at))
+          localStorage.setItem('stackable:opens', '5')
+        },
+        Date.now() - days * DAY,
+        board,
+        trial,
+      )
+    const update = () => askWorker(control, { type: 'e2e-updated-from', previousVersion: '0.9.14', whatsNew0915: true })
+    // What a new tab shows once every card had its moment.
+    const look = async (ready) => {
+      const p = await openNtp(ready)
+      await sleep(3500)
+      const got = await p.evaluate(() => ({
+        note: !!document.querySelector('[data-whats-new-0915]'),
+        reverse: !!document.querySelector('[data-reverse-trial]'),
+        screen: document.querySelector('[data-reveal-stack]') ? 'reveal' : document.querySelector('[data-welcome]') ? 'welcome' : 'board',
+        shows: localStorage.getItem('stackable:whatsNew0915'),
+      }))
+      await p.close()
+      return got
+    }
+    const firstRun = () => !!document.querySelector('[data-reveal-stack]') || !!document.querySelector('[data-welcome="import"] label')
+
+    // Both first-run arms, seen by someone who installed 0.9.14 just now.
+    for (const at of [Date.UTC(2026, 11, 10, 20), Date.UTC(2026, 11, 11, 20)]) {
+      await person(0, false)
+      const install = await askWorker(control, { type: 'e2e-installed-at', at })
+      await update()
+      const got = await look(firstRun)
+      check(`what's new 0.9.15: an update during the first run leaves the ${install?.arm} screen alone and uses up no show`, got.screen === install?.arm && !got.note && got.shows === null, JSON.stringify(got))
+    }
+
+    // An old install whose board is empty again is on the welcome screen too.
+    await person(40, false)
+    await update()
+    const emptied = await look(firstRun)
+    check("what's new 0.9.15: an old install on the welcome screen waits for a board", emptied.screen === 'welcome' && !emptied.note && emptied.shows === null, JSON.stringify(emptied))
+
+    // Two days in with a board: the reverse-trial card comes, as it did on 0.9.14.
+    await person(2, true, true)
+    await update()
+    const early = await look()
+    check("what's new 0.9.15: in the first week the reverse-trial card still gets its turn, and the note waits", early.reverse && !early.note && early.shows === null, JSON.stringify(early))
+
+    // The same person after the week is up: the note comes, with all three shows left.
+    await person(8, true)
+    await update()
+    const later = await look()
+    check("what's new 0.9.15: after the first week it comes, with its first show", later.note && later.shows === '1', JSON.stringify(later))
   }
 } catch (e) {
   console.log('ERROR', e.message)

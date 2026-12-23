@@ -17,6 +17,7 @@ const WHATS_NEW = 'stackable:whatsNew070'
 const WHATS_NEW_080 = 'stackable:whatsNew080'
 const WHATS_NEW_090 = 'stackable:whatsNew090'
 const WHATS_NEW_097 = 'stackable:whatsNew097'
+const WHATS_NEW_0915 = 'stackable:whatsNew0915'
 const TRIAL_ENDING = 'stackable:trialEnding'
 const TRIAL_ENDED = 'stackable:trialEnded'
 const MOMENTS = 'stackable:proMoments'
@@ -96,6 +97,9 @@ export const prefs = {
   /** The same for the 0.9.7 note (0.9.7). */
   whatsNew097Shows: (): number => Number(read(WHATS_NEW_097)) || 0,
   setWhatsNew097Shows: (n: number) => write(WHATS_NEW_097, String(n)),
+  /** The same for the 0.9.15 note (0.9.15). */
+  whatsNew0915Shows: (): number => Number(read(WHATS_NEW_0915)) || 0,
+  setWhatsNew0915Shows: (n: number) => write(WHATS_NEW_0915, String(n)),
   /** New tabs that showed the trial-end recap, ending and ended; -1 once answered (0.9.0). */
   trialCardShows: (card: 'ending' | 'ended'): number => Number(read(card === 'ending' ? TRIAL_ENDING : TRIAL_ENDED)) || 0,
   setTrialCardShows: (card: 'ending' | 'ended', n: number) => write(card === 'ending' ? TRIAL_ENDING : TRIAL_ENDED, String(n)),

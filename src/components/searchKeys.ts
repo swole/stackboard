@@ -1,7 +1,8 @@
 import type { KeyboardEvent } from 'react'
 import { enterHit } from '../lib/search'
 import { recordOpen } from '../lib/opens'
-import { openHere, openInNewTab } from '../lib/tabs'
+import { useNewTab } from '../lib/newTab'
+import { openInNewTab, openLink } from '../lib/tabs'
 import { searchEnter, searchWeb, type WebDisposition } from '../lib/webSearch'
 import { useStackableStore } from '../store/useStackableStore'
 
@@ -40,7 +41,7 @@ export function onSearchKeyDown(e: KeyboardEvent<HTMLInputElement>): void {
   if (action.kind === 'link') {
     recordOpen(action.url)
     if (action.newTab) void openInNewTab(action.url, action.active)
-    else void openHere(action.url, store.openTabs)
+    else void openLink(action.url, store.openTabs, useNewTab.getState().linksInNewTab)
     return
   }
   runWebSearch(action.text, action.disposition)

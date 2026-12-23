@@ -6,7 +6,8 @@ import type { Bookmark } from '../lib/types'
 import { parseBookmarkTitle } from '../lib/icon'
 import { displayTitle, splitTitle } from '../lib/title'
 import { findOpenTab } from '../lib/openTabs'
-import { openHere } from '../lib/tabs'
+import { useNewTab } from '../lib/newTab'
+import { openLink } from '../lib/tabs'
 import { recordOpen } from '../lib/opens'
 import { glow } from '../lib/motion'
 import { useStackableStore } from '../store/useStackableStore'
@@ -31,6 +32,7 @@ export function BookmarkCard({ bookmark, sortable: sortableProp = true, top = fa
   const removeWithUndo = useStackableStore((s) => s.removeWithUndo)
   const isOpen = useStackableStore((s) => findOpenTab(s.openTabs, bookmark.url) !== null)
   const flashSeq = useStackableStore((s) => (s.flash?.id === bookmark.id ? s.flash.seq : 0))
+  const newTab = useNewTab((s) => s.linksInNewTab)
   const [menuOpen, setMenuOpen] = useState(false)
   const nodeRef = useRef<HTMLDivElement | null>(null)
 
@@ -62,7 +64,7 @@ export function BookmarkCard({ bookmark, sortable: sortableProp = true, top = fa
     recordOpen(bookmark.url) // every click and Enter opens it somewhere (0.7.1, clean-up's "Unused")
     if (!isOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
-    void openHere(bookmark.url, useStackableStore.getState().openTabs)
+    void openLink(bookmark.url, useStackableStore.getState().openTabs, newTab)
   }
 
   const onEdit = () => {
@@ -119,9 +121,12 @@ export function BookmarkCard({ bookmark, sortable: sortableProp = true, top = fa
           (background tab), Ctrl+Shift+click, middle-click, Shift+click (new window), the
           right-click link menu, Enter from the keyboard. draggable={false} keeps the native
           link drag from competing with dnd-kit. The kebab sits outside the link so opening
-          the menu never navigates. */}
+          the menu never navigates. With Settings > New tab on (0.9.15) the target makes a plain
+          click and Enter open a tab in front; the other gestures stay the browser's. */}
       <a
         href={bookmark.url}
+        target={newTab ? '_blank' : undefined}
+        rel={newTab ? 'noopener' : undefined}
         draggable={false}
         title={tooltip}
         onClick={onLinkClick}

@@ -13,6 +13,7 @@ import type { BookmarkBackup } from '../../lib/types'
 import { useStackableStore } from '../../store/useStackableStore'
 import { AppearanceSettings, LayoutSetting } from '../AppearanceSettings'
 import { CleanupScanEntry } from '../CleanupUpsell'
+import { NewTabSettings } from '../NewTabSettings'
 import { ProSection } from '../ProSection'
 import { ReferralSection } from '../ReferralSection'
 import { SnapshotsPanel } from '../SnapshotsPanel'
@@ -100,6 +101,8 @@ export function SettingsModal() {
         ) : (
           <AppearanceSettings />
         )}
+
+        <NewTabSettings />
 
         {(lock?.pro || settledPro) && !paidHere ? (
           <Managed title="Stackboard Pro">

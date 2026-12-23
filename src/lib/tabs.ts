@@ -18,17 +18,21 @@ export async function openInNewTab(url: string, active = false): Promise<void> {
   })
 }
 
-/** Plain-click semantics: switch to the tab already showing it, else open it here. */
-export async function openHere(url: string, openTabs: OpenTabIndex | null): Promise<void> {
+/**
+ * Plain-click semantics: switch to the tab already showing it, else open it here, or in a new tab in
+ * front when the person asked for that (`newTab`, Settings > New tab, 0.9.15).
+ */
+export async function openLink(url: string, openTabs: OpenTabIndex | null, newTab: boolean): Promise<void> {
   const tab = findOpenTab(openTabs, url)
   if (tab) {
     try {
-      await switchToTab(tab)
+      await switchToTab(tab, newTab)
       return
     } catch {
-      // the tab closed in the meantime: fall through and open it here
+      // the tab closed in the meantime: fall through and open it
     }
   }
+  if (newTab) return openInNewTab(url, true)
   window.location.href = url
 }
 

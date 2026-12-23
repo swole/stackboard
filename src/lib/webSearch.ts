@@ -15,8 +15,9 @@ export const WEB_SEARCH_COPY = {
   setting: 'A bigger search box at the top of the board. When no link matches, Enter searches the web.',
   /** The results header when nothing on the board matches; `mod` is "Ctrl+" or "⌘". */
   noMatch: (mod: string) => `No links match. Enter searches the web, ${mod}Enter in a new tab, Esc clears.`,
-  /** Links listed, one of them a close match (lib/search.ts isCloseMatch): Enter opens it. `count` is "3 links". */
-  linkHeader: (count: string, mod: string) => `${count}. Enter opens the link marked ↵, ${mod}Enter opens it in a new tab, Esc clears.`,
+  /** Links listed, one of them a close match (lib/search.ts isCloseMatch): Enter opens it. `count` is "3 links";
+   *  `newTab` when links open in a new tab anyway (Settings > New tab, 0.9.15), which leaves Ctrl/Cmd the background. */
+  linkHeader: (count: string, mod: string, newTab = false) => `${count}. Enter opens the link marked ↵, ${mod}Enter opens it in ${newTab ? 'the background' : 'a new tab'}, Esc clears.`,
   /** Links listed, none a close match: Enter searches the web. */
   webHeader: (count: string, mod: string) => `${count}. Enter searches the web, ${mod}Enter in a new tab, Esc clears.`,
 } as const

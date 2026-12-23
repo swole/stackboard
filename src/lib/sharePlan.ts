@@ -249,7 +249,7 @@ export function carriesFolderLinks(made: Pick<ShareLink, 'links'>, ownLinks: { t
  * (0.8.0) went in, the share is one flat list, and the toast says that first.
  */
 export function shareNote(s: Pick<ShareLink, 'links' | 'total'>, flattened = false): { title: string; detail: string } {
-  const who = `${flattened ? 'Its folders are shared as one flat list. ' : ''}Anyone with the link sees these titles and addresses.`
+  const who = `${flattened ? 'Its folders are shared as one flat list. ' : ''}Anyone with the link sees a page with the stack's name, link titles and addresses. They don't need Stackboard.`
   if (s.links < s.total) {
     return { title: `${s.links} of ${s.total} links`, detail: `A link holds about 8 KB, so it carries the first ${s.links}. ${who}` }
   }

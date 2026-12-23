@@ -74,17 +74,22 @@ export function UndoToast() {
         className="toast pointer-events-auto relative flex max-w-full items-center gap-3 overflow-hidden rounded-xl bg-inverse py-2 pl-4 pr-2 text-sm text-on-inverse shadow-toast ring-1 ring-on-inverse/10 ring-inset"
       >
         {toast.note ? (
-          // 0.9.5: a second line under the first (or alone, with no first), ending on a link.
+          // 0.9.5: a second line under the first (or alone, with no first), ending on a link if it has one.
           <span className="min-w-0 py-1">
             {(toast.verb || toast.title) && <span className="block truncate">{line}</span>}
             <span data-toast-note className="block text-inverse-muted">
-              {toast.note.text}{' '}
-              <button
-                onClick={toast.note.onLink}
-                className="rounded font-semibold text-inverse-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inverse-accent"
-              >
-                {toast.note.link}
-              </button>
+              {toast.note.text}
+              {toast.note.link && (
+                <>
+                  {' '}
+                  <button
+                    onClick={toast.note.onLink}
+                    className="rounded font-semibold text-inverse-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inverse-accent"
+                  >
+                    {toast.note.link}
+                  </button>
+                </>
+              )}
             </span>
           </span>
         ) : (

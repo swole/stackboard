@@ -2,7 +2,7 @@
 
 Your Chrome bookmarks as a board on the new tab page. Spaces down the side, stacks of links across, and you can drag anything anywhere.
 
-**[Get it free on the Chrome Web Store](https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma?utm_source=github&utm_medium=readme&utm_campaign=oss)** &nbsp; Website and guides: **[getstackboard.com](https://getstackboard.com)**
+**[Get it free on the Chrome Web Store](https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma?utm_source=github&utm_medium=readme&utm_campaign=oss)** or, for Microsoft Edge, **[in Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/icenelakibdllofkjdanpogkiddhkmdp)** &nbsp; Website and guides: **[getstackboard.com](https://getstackboard.com)**
 
 ![A Stackboard board in Catppuccin Mocha over a dusk wallpaper: a Work space with Daily, Design, Dashboards and Docs stacks](docs/mocha.png)
 
@@ -31,7 +31,8 @@ Copy the sidebar file somewhere safe before you uninstall Arc, because uninstall
 - **Save selected tabs:** Ctrl or Shift+click a few tabs in the tab strip, open the toolbar popup, and one tap on a stack saves them all.
 - **Folders inside stacks:** a stack can hold folders, and they open and close in place.
 - **Packed layout:** closes the gaps under short stacks (Settings > Appearance > Layout).
-- **Share a stack as a link:** the links travel inside the link itself, after the #, which browsers never send to a server.
+- **Share a stack as a link** with the share button in its header: the links travel inside the link itself, after the #, which browsers never send to a server.
+- **Links in a new tab, your own tab title:** both in Settings, under New tab.
 - **Go links:** type `go`, a space and part of a link's name in the address bar to open it.
 - **Teams:** IT can add company spaces and an announcement line through Chrome policy. They show read-only next to your own spaces.
 - **Stackboard Pro (optional: $2.99 a year until December 31, then $9.99, with a 14-day free trial):** to-do lists, auto-archive for idle tabs, daily snapshots of your board, more looks, clean-up (duplicates, links you never open, sites that no longer load), due dates and repeats with a Today list, and AI tidy with a paid key.

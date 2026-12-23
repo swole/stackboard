@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { ChevronRight, Globe, Search } from 'lucide-react'
 import { isCloseMatch, searchTree } from '../lib/search'
 import { WEB_SEARCH_COPY, webRowDisposition, webRowLabel, webSearchText } from '../lib/webSearch'
+import { useNewTab } from '../lib/newTab'
 import { useStackableStore } from '../store/useStackableStore'
 import { BookmarkCard } from './BookmarkCard'
 import { onResultsKeyDown, runWebSearch } from './searchKeys'
@@ -18,6 +19,7 @@ export function SearchResults({ query }: { query: string }) {
   const revealStack = useStackableStore((s) => s.revealStack)
   const unfoldFolders = useStackableStore((s) => s.unfoldFolders)
   const groups = useMemo(() => (tree ? searchTree(tree, query) : []), [tree, query])
+  const newTab = useNewTab((s) => s.linksInNewTab)
   const total = groups.reduce((n, g) => n + g.hits.length, 0)
   // The same pick as enterHit, from the groups already here.
   const enterId = useMemo(() => {
@@ -37,7 +39,7 @@ export function SearchResults({ query }: { query: string }) {
           {total === 0
             ? WEB_SEARCH_COPY.noMatch(MOD)
             : enterId
-              ? WEB_SEARCH_COPY.linkHeader(count, MOD)
+              ? WEB_SEARCH_COPY.linkHeader(count, MOD, newTab)
               : WEB_SEARCH_COPY.webHeader(count, MOD)}
         </p>
       </header>

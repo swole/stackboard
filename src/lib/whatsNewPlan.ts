@@ -7,11 +7,18 @@
 
 export const WHATS_NEW_SHOWS = 3
 
-export type WhatsNewCard = '070' | '080' | '090' | '097'
+export type WhatsNewCard = '070' | '080' | '090' | '097' | '0915'
 
 /** A note that hasn't been answered and hasn't used up its new tabs. */
 export function stillPending(shows: number): boolean {
   return shows >= 0 && shows < WHATS_NEW_SHOWS
+}
+
+/** The first week after an install, as long as the reveal can come (REVEAL_DAYS in revealPlan.ts). */
+const NEW_HERE_MS = 7 * 24 * 60 * 60 * 1000
+
+function newHere(installed: number, now: number): boolean {
+  return installed > 0 && now >= installed && now - installed < NEW_HERE_MS
 }
 
 /**
@@ -30,11 +37,21 @@ export function pickWhatsNew(p: {
   /** 0.9.7: updated from a version before 0.9.7. Its note takes the place of the older two, as 0.9.0's took 0.8.0's. */
   updated097?: boolean
   shows097?: number
+  /** 0.9.15: updated from a version before 0.9.15. Its note takes the place of the older three. */
+  updated0915?: boolean
+  shows0915?: number
+  /** 0.9.15: the reveal or the welcome screen is up, so there is no board yet to try the note's items on. */
+  welcoming?: boolean
+  /** 0.9.15: when this computer's first new tab opened (prefs.firstSeen); unknown counts as long ago. */
+  installed?: number
+  now?: number
   /** School mode: the company hides Pro, so the Pro note never comes. */
   lockPro?: boolean
 }): WhatsNewCard | null {
   // The 0.7.0 card announces Pro, so someone who already bought it skips to the next one.
   if (p.early && !p.paid && !p.lockPro && stillPending(p.shows070)) return '070'
+  // The 0.9.15 note waits while someone is still new, and until then the older notes go as before it.
+  if (p.updated0915 && !p.welcoming && !newHere(p.installed ?? 0, p.now ?? 0)) return stillPending(p.shows0915 ?? 0) ? '0915' : null
   if (p.updated097 && stillPending(p.shows097 ?? 0)) return '097'
   if (p.updated090 && !p.updated097 && stillPending(p.shows090 ?? 0)) return '090'
   if (p.updated080 && !p.updated090 && !p.updated097 && stillPending(p.shows080)) return '080'
@@ -57,6 +74,19 @@ export const WHATS_NEW_097 = {
  */
 export function whatsNew097(p: { searchBarOn: boolean; lockImportExport: boolean }): { bar: boolean; arc: boolean } {
   return { bar: !p.searchBarOn, arc: !p.lockImportExport }
+}
+
+/** The 0.9.15 note: sharing from the stack's header, and Settings > New tab. */
+export const WHATS_NEW_0915 = {
+  title: 'New in 0.9.15',
+  share: 'Share a stack: point at it and press the share button by its name. It copies a link anyone can open.',
+  newTab: 'Settings > New tab: open links in a new tab, and give this tab your own title.',
+  done: 'Got it',
+} as const
+
+/** The 0.9.15 note's lines: no share line under the company's import and export lock, which hides sharing. */
+export function whatsNew0915(p: { lockImportExport: boolean }): string[] {
+  return p.lockImportExport ? [WHATS_NEW_0915.newTab] : [WHATS_NEW_0915.share, WHATS_NEW_0915.newTab]
 }
 
 /** The Pro line goes to people with Pro or the trial, and to early users (they saw the Pro note). */

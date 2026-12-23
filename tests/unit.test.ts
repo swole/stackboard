@@ -1615,7 +1615,7 @@ import { ACTIONS, COMMAND_CAPS, commandItems, nameScore, stepIndex, type Command
   const cutBack = cut ? await decodeShare(cut.url.split('#')[1]) : null
   eq('share: a big stack carries the first links that fit in 8 KB', !!cut && cut.url.length <= MAX_SHARE_URL && cut.links < cut.total && cut.total === 400 && cutBack?.links.length === cut.links && cutBack?.links[0].url === big.links[0].url, true)
   eq('share: nothing to share without a web link', await encodeShare({ title: 'x', links: [{ title: 'a', url: 'chrome://flags' }] }), null)
-  eq('share: toast wording', [shareNote({ links: 3, total: 3 }).title, shareNote({ links: 1, total: 1 }).title, shareNote({ links: 120, total: 400 }).title, shareNote({ links: 3, total: 3 }).detail], ['3 links', '1 link', '120 of 400 links', 'Anyone with the link sees these titles and addresses.'])
+  eq('share: toast wording', [shareNote({ links: 3, total: 3 }).title, shareNote({ links: 1, total: 1 }).title, shareNote({ links: 120, total: 400 }).title, shareNote({ links: 3, total: 3 }).detail], ['3 links', '1 link', '120 of 400 links', "Anyone with the link sees a page with the stack's name, link titles and addresses. They don't need Stackboard."])
   eq('share: the page draws a letter, never a favicon request', [pageMonogram('https://www.github.com/x'), pageMonogram('https://docs.google.com/'), pageMonogram('https://a.co/')], ['G', 'G', 'A'])
 }
 
@@ -2140,8 +2140,8 @@ import { carriesFolderLinks } from '../src/lib/sharePlan'
   eq('nested tidy undo: folders come back whole, and the link that left stays where it went', [JSON.stringify(tShape(tSpace)), mem.get(deepLink)?.parent], [tBefore2.replace('"g1"', ''), outside])
 
   eq('nested share: a stack with folders says it goes as one flat list', [shareNote({ links: 5, total: 5 }, true).detail, shareNote({ links: 5, total: 5 }).detail], [
-    'Its folders are shared as one flat list. Anyone with the link sees these titles and addresses.',
-    'Anyone with the link sees these titles and addresses.',
+    "Its folders are shared as one flat list. Anyone with the link sees a page with the stack's name, link titles and addresses. They don't need Stackboard.",
+    "Anyone with the link sees a page with the stack's name, link titles and addresses. They don't need Stackboard.",
   ])
   eq('nested go links: links in folders are found too, after the stack\'s own', goEntries([], tree.spaces).map((e) => e.url).slice(0, 7), [
     'https://jrpass.example/', 'https://untitled.example/', 'https://late.example/', 'https://sushi.example/', 'https://ramen.example/', 'https://nishiki.example/', 'https://rota.example/',
@@ -3408,6 +3408,10 @@ import { enterHit, isCloseMatch } from '../src/lib/search'
   ], [false, false, true])
 
   const words = [WEB_SEARCH_COPY.engine, WEB_SEARCH_COPY.placeholder, WEB_SEARCH_COPY.setting, WEB_SEARCH_COPY.noMatch('Ctrl+'), WEB_SEARCH_COPY.linkHeader('3 links', 'Ctrl+'), WEB_SEARCH_COPY.webHeader('3 links', 'Ctrl+'), webRowLabel('x')]
+  eq('search header: Ctrl+Enter opens a new tab, or in the background when links open in a new tab anyway', [WEB_SEARCH_COPY.linkHeader('3 links', 'Ctrl+'), WEB_SEARCH_COPY.linkHeader('3 links', 'Ctrl+', true)], [
+    '3 links. Enter opens the link marked ↵, Ctrl+Enter opens it in a new tab, Esc clears.',
+    '3 links. Enter opens the link marked ↵, Ctrl+Enter opens it in the background, Esc clears.',
+  ])
   eq('0.9.7 web copy: no em dashes or middle dots', words.filter((w) => [0x2014, 0x2013, 0xb7].some((c) => w.includes(String.fromCharCode(c)))), [])
   eq('0.9.7 web copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
 }
@@ -3448,6 +3452,64 @@ import { WHATS_NEW_097, whatsNew097 } from '../src/lib/whatsNewPlan'
   const words = Object.values(WHATS_NEW_097) as string[]
   eq("0.9.7 note copy: no em dashes or middle dots", words.filter((w) => [0x2014, 0x2013, 0xb7].some((c) => w.includes(String.fromCharCode(c)))), [])
   eq('0.9.7 note copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
+}
+
+// ---------- 0.9.15: Settings > New tab (newTabPlan.ts) and the what's-new note ----------
+import { DEFAULT_TITLE, NEW_TAB_MIRROR, TITLE_MAX, cleanTitle, copyOf, linksOn, pageTitle, settingsFromCopy, titleFrom } from '../src/lib/newTabPlan'
+import { WHATS_NEW_0915, whatsNew0915 } from '../src/lib/whatsNewPlan'
+{
+  eq('new tab: links open in a new tab only when switched on', [linksOn(undefined), linksOn({}), linksOn({ on: 'yes' }), linksOn({ on: true })], [false, false, false, true])
+  eq('tab title: one line, trimmed, whole characters, at most TITLE_MAX', [
+    cleanTitle('  My \n  board  '),
+    cleanTitle('   '),
+    [...cleanTitle('🧭'.repeat(80))].length,
+    cleanTitle('a'.repeat(TITLE_MAX - 1) + ' b'),
+  ], ['My board', '', TITLE_MAX, 'a'.repeat(TITLE_MAX - 1)])
+  eq('tab title: read back from sync, anything unexpected counts as none', [titleFrom({ text: ' Work ' }), titleFrom({ text: 7 }), titleFrom('Work'), titleFrom(undefined)], ['Work', '', '', ''])
+  eq('tab title: empty is the title as it was', [pageTitle(''), pageTitle('Work'), DEFAULT_TITLE], ['Stackboard', 'Work', 'Stackboard'])
+  eq('new tab: the localStorage copy round-trips, and the defaults leave none', [
+    settingsFromCopy(copyOf({ linksInNewTab: true, title: 'Work' })),
+    settingsFromCopy(copyOf({ linksInNewTab: false, title: 'Work' })),
+    copyOf({ linksInNewTab: false, title: '' }),
+    settingsFromCopy(null),
+    settingsFromCopy('{broken'),
+    settingsFromCopy('"text"'),
+  ], [{ linksInNewTab: true, title: 'Work' }, { linksInNewTab: false, title: 'Work' }, null, { linksInNewTab: false, title: '' }, { linksInNewTab: false, title: '' }, { linksInNewTab: false, title: '' }])
+  eq('new tab: the copy is where theme-boot.js reads the title', NEW_TAB_MIRROR, 'stackable:newTab')
+
+  const base = { early: false, shows070: -1, updated080: false, shows080: 0 }
+  eq("what's new 0.9.15: after an update, three new tabs at most, gone once answered; nothing without the mark", [
+    pickWhatsNew({ ...base, updated0915: true, shows0915: 0 }),
+    pickWhatsNew({ ...base, updated0915: true, shows0915: 3 }),
+    pickWhatsNew({ ...base, updated0915: true, shows0915: -1 }),
+    pickWhatsNew({ ...base }),
+  ], ['0915', null, null, null])
+  eq("what's new 0.9.15: it takes the place of the older notes; the 0.7.0 Pro note still goes first", [
+    pickWhatsNew({ ...base, updated080: true, updated090: true, updated097: true, shows097: 0, updated0915: true, shows0915: 0 }),
+    pickWhatsNew({ ...base, updated080: true, updated090: true, updated097: true, shows097: 0, updated0915: true, shows0915: -1 }),
+    pickWhatsNew({ ...base, early: true, shows070: 0, updated0915: true, shows0915: 0 }),
+  ], ['0915', null, '070'])
+  // R1-1: the note waits for a board and for the first week to pass; meanwhile the picks are 0.9.14's.
+  const now = Date.UTC(2026, 11, 23)
+  const DAY = 86400000
+  const note = { ...base, updated0915: true, shows0915: 0, now }
+  eq("what's new 0.9.15: waits on the welcome and reveal screens, and through the first 7 days; an unknown install date counts as old", [
+    pickWhatsNew({ ...note, welcoming: true, installed: now - 40 * DAY }),
+    pickWhatsNew({ ...note, installed: now }),
+    pickWhatsNew({ ...note, installed: now - 7 * DAY + 1 }),
+    pickWhatsNew({ ...note, installed: now - 7 * DAY }),
+    pickWhatsNew({ ...note, installed: 0 }),
+    pickWhatsNew({ ...note, installed: undefined }),
+  ], [null, null, null, '0915', '0915', '0915'])
+  eq("what's new 0.9.15: while it waits, the older notes come as they did in 0.9.14", [
+    pickWhatsNew({ ...note, welcoming: true, updated097: true, shows097: 0 }),
+    pickWhatsNew({ ...note, installed: now - DAY, early: true, shows070: 0 }),
+    pickWhatsNew({ ...note, installed: now - DAY, updated080: true, updated090: true, shows090: 1 }),
+  ], ['097', '070', '090'])
+  eq("what's new 0.9.15: no share line under the company's import and export lock", [whatsNew0915({ lockImportExport: false }).length, whatsNew0915({ lockImportExport: true })], [2, [WHATS_NEW_0915.newTab]])
+  const words = Object.values(WHATS_NEW_0915) as string[]
+  eq('0.9.15 note copy: no em dashes or middle dots', words.filter((w) => [0x2014, 0x2013, 0xb7].some((c) => w.includes(String.fromCharCode(c)))), [])
+  eq('0.9.15 note copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
 }
 
 // ---------- 0.9.9: the first-run reveal (revealPlan.ts) ----------
