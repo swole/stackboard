@@ -97,6 +97,8 @@ Manifest V3, React 18, TypeScript, Vite with the crxjs plugin, Tailwind 4, Zusta
 
 [tokyo51](https://github.com/tokyo51) tracked down why Stackboard froze in Brave (a background tab holding the root-folder lock forever, with failed writes showing nothing) and sent the fix that shipped in 0.5.2.
 
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
+
 ## License
 
 [MIT](LICENSE)
