@@ -2,8 +2,9 @@
 // the hash, decoded here and never sent anywhere. Shared text only ever goes in via textContent.
 import { decodeShare, hostOf, monogram } from './share-core.js'
 
-// Tests put the unpacked build's id here; everyone else talks to the store build.
-const EXT_ID = window.__STACKBOARD_EXT_ID || 'bgcedhchngcopaefchpkbhioagknnpma'
+// Stackboard has one id in the Chrome Web Store and another in Edge Add-ons; the page talks to the
+// copy that answers. Tests put the unpacked build's id here.
+const EXT_IDS = window.__STACKBOARD_EXT_ID ? [window.__STACKBOARD_EXT_ID] : ['bgcedhchngcopaefchpkbhioagknnpma', 'icenelakibdllofkjdanpogkiddhkmdp']
 const ASK_ABOVE = 10
 const MAX_OPEN = 100
 
@@ -20,7 +21,7 @@ let stack = null
 // again at click time, so what Stackboard receives is exactly what the page showed.
 let shownData = ''
 let loads = 0
-let extension = false
+let extension = '' // the id of the Stackboard that answered, once one has
 let armed = false
 let armTimer = 0
 
@@ -29,10 +30,10 @@ function say(text, bad = false) {
   $('status').classList.toggle('bad', bad)
 }
 
-function ask(message) {
+function ask(message, id = extension) {
   return new Promise((resolve) => {
     try {
-      window.chrome.runtime.sendMessage(EXT_ID, message, (reply) => {
+      window.chrome.runtime.sendMessage(id, message, (reply) => {
         void window.chrome.runtime.lastError // read it so Chrome doesn't log "unchecked"
         resolve(reply || null)
       })
@@ -89,8 +90,16 @@ async function load() {
   $('open').hidden = false
   render()
   if (!window.chrome?.runtime?.sendMessage) return
-  const pong = await ask({ type: 'ping' })
-  extension = !!pong?.ok
+  let found = ''
+  for (const id of EXT_IDS) {
+    const pong = await ask({ type: 'ping' }, id)
+    if (pong?.ok) {
+      found = id
+      break
+    }
+  }
+  if (run !== loads) return // another link since: its own load decides what shows
+  extension = found
   $('add').hidden = !extension
   $('get').hidden = extension
 }
