@@ -6,6 +6,7 @@ import { parseBookmarkTitle } from './icon'
 import type { PaletteId, Scheme } from './appearance'
 import type { PlannedLink, PlannedSpace } from './importPlan'
 import { countPlannedStack, plural } from './importPlan'
+import { BOOKMARKS, BROWSER, IS_FIREFOX, KEEP_PROMPT } from './platform'
 
 /**
  * chrome.storage.local: set by background.ts on a fresh install in the reveal arm (0.9.14: firstRunArm
@@ -134,7 +135,7 @@ export function stackEmoji(title: string): string | null {
 }
 
 /** The stack made of links sitting loose in the folder (importChrome.ts looseTitle). */
-const LOOSE: Record<RevealSource['kind'], string> = { bar: 'On the bar', other: 'Links', mobile: 'Links', folder: 'Links', arc: 'Links' }
+const LOOSE: Record<RevealSource['kind'], string> = { bar: IS_FIREFOX ? 'On the toolbar' : 'On the bar', other: 'Links', mobile: 'Links', folder: 'Links', arc: 'Links' }
 const LOOSE_EMOJI: Record<RevealSource['kind'], string> = { bar: '⭐', other: '🔗', mobile: '🔗', folder: '🔗', arc: '🔗' }
 
 export const REVEAL_SPACE = { name: 'Home', emoji: '🏠' }
@@ -215,16 +216,24 @@ export function tabsLine(tabs: number, windows: number): string {
 
 // ---------- words ----------
 
+/** The browsers' own names for the bar, as they read mid-sentence (Chrome, Firefox, Edge). */
+const BAR_NAMES = new Map([
+  ['Bookmarks bar', 'bookmarks bar'],
+  ['Bookmarks Toolbar', 'bookmarks toolbar'],
+  ['Favorites bar', 'favorites bar'],
+])
+
 export const REVEAL_COPY = {
-  keep: 'If Chrome asks whether to keep this page, choose',
+  keep: KEEP_PROMPT.lead,
+  keepButton: KEEP_PROMPT.button,
   title: 'Here’s your new tab.',
   made: (label: string, links: number, stacks: number) =>
-    `Made from your ${label === 'Bookmarks bar' ? 'bookmarks bar' : `“${label}” folder`}: ${plural(links, 'link')} in ${plural(stacks, 'stack')}. Your originals stay where they are.`,
+    `Made from your ${BAR_NAMES.get(label) ?? `“${label}” folder`}: ${plural(links, 'link')} in ${plural(stacks, 'stack')}. Your originals stay where they are.`,
   use: 'Use this board',
   copying: (done: number, total: number) => `Setting up ${done.toLocaleString()} of ${total.toLocaleString()}`,
   choose: 'Choose what to bring in',
   fresh: 'Start fresh',
-  footer: 'Saved as ordinary Chrome bookmarks, so it syncs with Chrome. No account.',
+  footer: `Saved as ordinary ${BROWSER} ${BOOKMARKS}, so it syncs with ${BROWSER}. No account.`,
   moreLinks: (n: number) => `+${plural(n, 'more link')}`,
   moreStacks: (n: number) => `and ${plural(n, 'more stack')}`,
   finishTitle: 'Make it yours',

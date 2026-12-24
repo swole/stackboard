@@ -292,7 +292,7 @@ export function StackColumn({ stack }: Props) {
               <button
                 onClick={() => {
                   setMenuOpen(false)
-                  void removeWithUndo('stack', stack.id, stack.title, todo ? plural(open, 'to-do') : contentsLabel(stack))
+                  void removeWithUndo('stack', stack.id, stack.title, todo ? [plural(open, 'to-do'), ...(stack.hidden ? [contentsLabel(stack.hidden)] : [])].join(', ') : contentsLabel(stack))
                 }}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-danger hover:bg-danger-soft"
               >

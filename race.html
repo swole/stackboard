@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tab race</title>
+    <link rel="stylesheet" href="/src/race.css" />
+  </head>
+  <body>
+    <div class="road"></div>
+    <main id="say"></main>
+    <p id="aloud" role="status"></p>
+    <footer>
+      <div><small id="note">gets closed if it stopped now</small><span id="who"></span></div>
+      <button id="stop" type="button">call it off</button>
+    </footer>
+    <script type="module" src="/src/race.ts"></script>
+  </body>
+</html>

@@ -114,10 +114,10 @@ try {
   if (!extId) throw new Error('extension did not load')
   const NTP = `chrome-extension://${extId}/newtab.html`
   // 0.4.0: the service worker opens a new tab on install, so people land on Stackboard.
-  const installTab = browser
-    .targets()
-    .some((t) => t.type() === 'page' && (t.url() === NTP || t.url().startsWith('chrome://newtab')))
-  check('install opens a new tab', installTab)
+  const installTab = () =>
+    browser.targets().some((t) => t.type() === 'page' && (t.url() === NTP || t.url().startsWith('chrome://newtab')))
+  for (let t = 0; t < 10000 && !installTab(); t += 200) await sleep(200) // a busy PC takes longer than the wait above
+  check('install opens a new tab', installTab())
 
   // ---------- control page (runs chrome.* calls; is itself a Stackable page) ----------
   const control = probe
@@ -640,23 +640,37 @@ try {
     localStorage.setItem('stackable:opens', '24')
     localStorage.setItem('stackable:firstSeen', String(Date.now() - 4 * 86400000))
     localStorage.removeItem('stackable:rating')
+    localStorage.removeItem('stackable:ratingShows')
   })
   const ntp6 = await openNtp()
   await ntp6.waitForSelector('[data-rating-prompt]', { timeout: 5000 }).catch(() => {})
   await ntp6.screenshot({ path: path.join(SHOTS, '22-rating.png') })
   check('rating ask appears on a new tab after 3 days and 25 tabs', await ntp6.evaluate(() => !!document.querySelector('[data-rating-prompt]')))
+  check('the ask names the store and reads as a sentence', await ntp6.evaluate(() => /Ratings on the Chrome Web Store decide whether/.test(document.querySelector('[data-rating-prompt]')?.textContent ?? '')))
   await clickText(ntp6, '[data-rating-prompt] button', 'No thanks')
   await sleep(200)
   check('no thanks retires the ask', await ntp6.evaluate(() => !document.querySelector('[data-rating-prompt]') && localStorage.getItem('stackable:rating') === 'dismissed'))
   const ntp7 = await openNtp()
   await sleep(400)
   check('rating ask never repeats', await ntp7.evaluate(() => !document.querySelector('[data-rating-prompt]')))
+  // 0.9.16: left unanswered (the tab closed, or the address bar used), it stops after three new tabs.
+  await control.evaluate(() => ['stackable:rating', 'stackable:ratingShows'].forEach((k) => localStorage.removeItem(k)))
+  const asks = []
+  for (let i = 0; i < 4; i++) {
+    const p = await openNtp()
+    await p.waitForSelector('[data-rating-prompt]', { timeout: i < 3 ? 4000 : 1500 }).catch(() => {})
+    asks.push(await p.evaluate(() => !!document.querySelector('[data-rating-prompt]')))
+    await p.close()
+  }
+  check('rating ask nobody answers stops after three new tabs', JSON.stringify(asks) === '[true,true,true,false]', JSON.stringify(asks))
+  await control.evaluate(() => localStorage.removeItem('stackable:ratingShows'))
 
   // ---------- 0.4.1: a happy moment asks sooner ----------
   await control.evaluate(() => {
     localStorage.setItem('stackable:opens', '15')
     localStorage.setItem('stackable:firstSeen', String(Date.now() - 4 * 86400000))
     localStorage.removeItem('stackable:rating')
+    localStorage.removeItem('stackable:ratingShows')
   })
   const ntp9 = await openNtp()
   await sleep(800)
@@ -769,6 +783,7 @@ try {
     localStorage.setItem('stackable:firstSeen', String(Date.now() - 2 * 86400000))
     localStorage.setItem('stackable:stashes', '0')
     localStorage.removeItem('stackable:rating')
+    localStorage.removeItem('stackable:ratingShows')
   })
   const bk = await control.evaluate(async (ntpUrl) => {
     const a = await chrome.windows.create({ url: ['https://example.com/?bk=1', 'https://example.org/?bk=2'], focused: false })
@@ -918,7 +933,12 @@ try {
   check('System mode follows the OS into dark', sysLight.canvas === rgb('#fbf3e8') && sysDark.scheme === 'dark' && sysDark.canvas === rgb('#1b1714'), `${sysLight.canvas} -> ${sysDark.canvas}`)
   await ntpA.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
   await sleep(300)
-  check('and back to light', (await look(ntpA)).canvas === rgb('#fbf3e8'))
+  let backTo = await look(ntpA)
+  for (let t = 0; t < 4000 && backTo.canvas !== rgb('#fbf3e8'); t += 200) {
+    await sleep(200) // a busy PC repaints later
+    backTo = await look(ntpA)
+  }
+  check('and back to light', backTo.canvas === rgb('#fbf3e8'), backTo.canvas)
 
   // theme-boot.js paints the first frame from the localStorage copy, before any module runs.
   await pick('[aria-label="Mode"] [data-option="dark"]')
@@ -1377,6 +1397,33 @@ try {
       const still = await control.evaluate(async () => (await chrome.storage.sync.get('proKey')).proKey?.key)
       check('pro hand-off: a junk key is refused and other site pages are ignored', JSON.stringify(replies) === JSON.stringify([{ ok: false }]) && still === KEY, JSON.stringify({ replies, fromShare, still }))
 
+      // 0.9.16: a key that works here is never swapped for the one the page brings (a gift bought
+      // under another email, a link someone sent): the page falls back to the key and its paste steps.
+      const gift = await openSite('https://getstackboard.com/pro/thanks?customer_session_token=polar_cst_gift', {
+        keys: { items: [{ ...portal.keys.items[1], key: 'SB-GIFT-0000-0000-0000' }] },
+        subs: { items: [{ ...portal.subs.items[0], started_at: '2026-12-20T10:00:00Z' }] }, // another buyer, another plan
+      })
+      const giftShown = await until(gift, () => document.getElementById('key')?.textContent === 'SB-GIFT-0000-0000-0000')
+      await sleep(1500)
+      const giftPage = await gift.evaluate(() => ({ handed: document.getElementById('handoff')?.classList.contains('on') ?? null }))
+      await gift.close()
+      const kept = await control.evaluate(async () => ({ key: (await chrome.storage.sync.get('proKey')).proKey?.key, held: (await chrome.storage.local.get('proLicense')).proLicense?.key }))
+      check('pro hand-off: a different key that works here stays, and the page shows the new one to paste', giftShown && giftPage.handed === false && kept.key === KEY && kept.held === KEY, JSON.stringify({ giftShown, giftPage, kept }))
+
+      // The usual way up: Pro for life bought while the yearly plan still runs. The page names the running
+      // plan, and the new key takes over by itself.
+      const LIFE_KEY = 'SB-LIFE-0000-0000-0000'
+      const up = await openSite('https://getstackboard.com/pro/thanks?customer_session_token=polar_cst_up', {
+        keys: { items: [...portal.keys.items, { ...portal.keys.items[1], key: LIFE_KEY, created_at: '2026-12-28T10:00:00Z' }] },
+        subs: portal.subs,
+        orders: { items: [{ id: 'o-up', status: 'paid', net_amount: 1900, total_amount: 1900, currency: 'usd', created_at: '2026-12-28T10:00:00Z', product_id: '8fc36071-441d-4550-b9f4-5bc55b5d2b85', product: { name: 'Stackboard Pro Lifetime', is_recurring: false } }] },
+      })
+      const upHanded = await until(up, () => document.getElementById('handoff')?.classList.contains('on'))
+      const upSays = await up.evaluate(() => document.getElementById('handoff')?.textContent ?? '')
+      await up.close()
+      const upKey = await control.evaluate(async () => (await chrome.storage.sync.get('proKey')).proKey?.key ?? null)
+      check('pro hand-off: Pro for life bought during a yearly plan takes over by itself', upHanded && upKey === LIFE_KEY, JSON.stringify({ upHanded, upKey, upSays }))
+
       // 0.9.2: Pro for life is a one-time purchase with no subscription, so the page reads the paid
       // order (passing over a refunded one and a yearly one) and hands over a lifetime plan. The
       // next new tab's card says Pro for life, with no renewal row.
@@ -1719,6 +1766,825 @@ try {
     await free.close()
   }
 
+  // ---------- 0.9.16: drag to-dos up and down ----------
+  // Real mouse throughout. The order is the array order under todo:<id>; done items keep their place in it.
+  {
+    const until = async (page, fn, arg, ms = 6000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const LIST = 'dragtest0916list'
+    const made = await control.evaluate(async (list) => {
+      const { stackableRootId } = await chrome.storage.local.get('stackableRootId')
+      const space = await chrome.bookmarks.create({ parentId: stackableRootId, title: '\u{1F9EA} Drag to-dos' })
+      const todo = await chrome.bookmarks.create({ parentId: space.id, title: 'Errands' })
+      const links = await chrome.bookmarks.create({ parentId: space.id, title: 'Drag links' })
+      await chrome.bookmarks.create({ parentId: todo.id, title: 'Stackboard to-do list', url: `https://getstackboard.com/todo#${list}` })
+      for (const n of ['one', 'two', 'three']) await chrome.bookmarks.create({ parentId: links.id, title: `Link ${n}`, url: `https://example.com/drag-${n}` })
+      const it = (id, text, done = false) => ({ id, text, done, at: 1 })
+      await chrome.storage.sync.set({
+        [`todo:${list}`]: { v: 1, items: [it('i1', 'Alpha'), it('i2', 'Finished', true), it('i3', 'Bravo has a longer text that wraps onto a second line'), it('i4', 'Charlie'), it('i5', 'Delta')] },
+        [`todoDue:${list}`]: { i3: { d: '2030-01-31', r: 'm', md: 31 } },
+      })
+      return { space: space.id, todo: todo.id, links: links.id }
+    }, LIST)
+    const openIt = async () => {
+      const p = await openNtp()
+      await p.bringToFront()
+      await until(p, () => [...document.querySelectorAll('aside button')].some((b) => b.textContent.includes('Drag to-dos')))
+      await p.evaluate(() => [...document.querySelectorAll('aside button')].find((b) => b.textContent.includes('Drag to-dos')).click())
+      await until(p, () => document.querySelectorAll('[data-todo-item]').length === 5)
+      return p
+    }
+    const rows = (p) => p.evaluate(() => [...document.querySelectorAll('[data-todo-item]')].map((r) => r.querySelector('span[title]')?.textContent.split(' ')[0] ?? 'editing').join(' '))
+    const saved = () => control.evaluate(async (k) => (await chrome.storage.sync.get(k))[k].items.map((i) => i.text.split(' ')[0]).join(' '), `todo:${LIST}`)
+    const kids = (id) => control.evaluate(async (i) => (await chrome.bookmarks.getChildren(i)).map((k) => k.title).join(' | '), id)
+    const at = (p, text, sel) => p.evaluate(([t, s]) => {
+      const row = [...document.querySelectorAll('[data-todo-item]')].find((r) => r.textContent.includes(t))
+      const r = (s ? row.querySelector(s) : row).getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, [text, sel])
+    const card = (p, text) => p.evaluate((t) => {
+      const r = [...document.querySelectorAll('[data-card]')].find((c) => c.textContent.includes(t)).getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, text)
+    const lifted = (p) => p.evaluate(() => !!document.querySelector('[data-lifted]'))
+    /** Presses at `from`, moves to `to`, runs `mid` while the button is down, lets go. */
+    const drag = async (p, from, to, mid) => {
+      await p.mouse.move(from.x, from.y)
+      await p.mouse.down()
+      for (let i = 1; i <= 12; i++) await p.mouse.move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12)
+      await sleep(300)
+      const got = mid ? await mid() : null
+      await p.mouse.up()
+      await until(p, () => !document.querySelector('[data-lifted]'), null, 3000)
+      await sleep(300)
+      return got
+    }
+
+    const page = await openIt()
+    const other = await openIt()
+    await page.bringToFront()
+    const before = await rows(page)
+
+    // Down: Alpha past Charlie. The ghost carries the text, the row leaves a slot of the same height.
+    const height = await page.evaluate(() => document.querySelector('[data-todo-item]').getBoundingClientRect().height)
+    const charlie = await at(page, 'Charlie')
+    const mid = await drag(page, await at(page, 'Alpha'), { x: charlie.x, y: charlie.y + 6 }, async () => {
+      await page.screenshot({ path: path.join(SHOTS, 'todo-mid-drag.png') })
+      return page.evaluate(() => ({
+        ghost: document.querySelector('[data-lifted]')?.textContent ?? null,
+        slot: document.querySelector('[data-todo-item][data-drop-slot]')?.getBoundingClientRect().height ?? null,
+      }))
+    })
+    check('to-do drag: the item lifts and leaves a slot of its own height', mid.ghost === 'Alpha' && mid.slot === height, JSON.stringify({ ...mid, height }))
+    check('to-do drag: down lands past the item it was dropped on, done ones stay last', before === 'Alpha Bravo Charlie Delta Finished' && (await rows(page)) === 'Bravo Charlie Alpha Delta Finished', `${before} -> ${await rows(page)}`)
+    check('to-do drag: the new order is saved, the done item keeping its place', (await saved()) === 'Bravo Finished Charlie Alpha Delta', await saved())
+    check('to-do drag: the other open tab shows the new order', await until(other, () => [...document.querySelectorAll('[data-todo-item]')].map((r) => r.textContent.slice(0, 5)).join() === 'Bravo,Charl,Alpha,Delta,Finis'), await rows(other))
+
+    // Up: Delta to the top, over a taller row.
+    const bravo = await at(page, 'Bravo')
+    await drag(page, await at(page, 'Delta'), { x: bravo.x, y: bravo.y - 8 })
+    check('to-do drag: up lands before the item it was dropped on', (await rows(page)) === 'Delta Bravo Charlie Alpha Finished', await rows(page))
+    const due = await control.evaluate(async (k) => (await chrome.storage.sync.get(k))[k], `todoDue:${LIST}`)
+    const chip = await page.evaluate(() => [...document.querySelectorAll('[data-todo-item]')].find((r) => r.textContent.includes('Bravo'))?.querySelector('[data-todo-due]')?.dataset.todoDue)
+    check('to-do drag: a date and a repeat stay with their item', due?.i3?.d === '2030-01-31' && due.i3.r === 'm' && due.i3.md === 31 && Object.keys(due).length === 1 && chip === '2030-01-31', `${JSON.stringify(due)} ${chip}`)
+
+    await page.reload()
+    await until(page, () => [...document.querySelectorAll('aside button')].some((b) => b.textContent.includes('Drag to-dos')))
+    await page.evaluate(() => [...document.querySelectorAll('aside button')].find((b) => b.textContent.includes('Drag to-dos')).click())
+    await until(page, () => document.querySelectorAll('[data-todo-item]').length === 5)
+    check('to-do drag: the order is the same after a reload', (await rows(page)) === 'Delta Bravo Charlie Alpha Finished', await rows(page))
+
+    // Over a stack of links, or a space in the sidebar: nothing moves anywhere.
+    const linksBefore = await kids(made.links)
+    await drag(page, await at(page, 'Alpha'), await card(page, 'Link one'))
+    check('to-do drag: let go over a stack of links, it goes back', (await rows(page)) === 'Delta Bravo Charlie Alpha Finished' && (await kids(made.links)) === linksBefore, `${await rows(page)} / ${await kids(made.links)}`)
+    const spaceRow = await page.evaluate(() => {
+      const grips = [...document.querySelectorAll('aside button[aria-label="Drag space"]')]
+      const r = grips.find((g) => !g.parentElement.textContent.includes('Drag to-dos')).parentElement.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    await drag(page, await at(page, 'Alpha'), spaceRow)
+    check('to-do drag: let go over another space, it goes back', (await rows(page)) === 'Delta Bravo Charlie Alpha Finished' && (await kids(made.todo)) === 'Stackboard to-do list', await rows(page))
+
+    // Beside the list, and over a company space in the sidebar (which takes no drops): it goes back too.
+    const beside = await at(page, 'Bravo')
+    const right = await page.evaluate(() => [...document.querySelectorAll('[id^="stack-"]')].reduce((m, s) => Math.max(m, s.getBoundingClientRect().right), 0))
+    await drag(page, await at(page, 'Alpha'), { x: right + 80, y: beside.y })
+    const besideRows = await rows(page)
+    await control.evaluate(() => localStorage.setItem('stackable:managedOverride', JSON.stringify({ companyName: 'Acme', spaces: [{ name: 'Acme Company', stacks: [{ name: 'Tools', links: [{ title: 'Acme', url: 'https://example.com/' }] }] }] })))
+    await page.reload()
+    await until(page, () => !!document.querySelector('[data-company-space]'))
+    await page.evaluate(() => [...document.querySelectorAll('aside button')].find((b) => b.textContent.includes('Drag to-dos')).click())
+    await until(page, () => document.querySelectorAll('[data-todo-item]').length === 5)
+    await sleep(400)
+    const companyRow = await page.evaluate(() => {
+      const r = document.querySelector('[data-company-space]').getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    await drag(page, await at(page, 'Alpha'), companyRow)
+    check('to-do drag: let go beside the list or over a company space, it goes back', besideRows === 'Delta Bravo Charlie Alpha Finished' && (await rows(page)) === 'Delta Bravo Charlie Alpha Finished' && (await saved()) === 'Delta Finished Bravo Charlie Alpha', `${besideRows} / ${await rows(page)} / ${await saved()}`)
+    await control.evaluate(() => localStorage.removeItem('stackable:managedOverride'))
+
+    // Compact density: shorter rows, same drag, there and back.
+    const density = (d) => control.evaluate(async (x) => {
+      const { appearance } = await chrome.storage.local.get('appearance')
+      await chrome.storage.local.set({ appearance: { ...(appearance ?? {}), density: x } })
+    }, d)
+    const roomy = await page.evaluate(() => document.querySelector('[data-todo-item]').getBoundingClientRect().height)
+    const wasDensity = await control.evaluate(async () => (await chrome.storage.local.get('appearance')).appearance?.density ?? 'comfortable')
+    await density('compact')
+    await until(page, () => document.documentElement.dataset.density === 'compact')
+    await sleep(300)
+    const tight = await page.evaluate(() => document.querySelector('[data-todo-item]').getBoundingClientRect().height)
+    const last = await at(page, 'Alpha')
+    const slot = await drag(page, await at(page, 'Delta'), { x: last.x, y: last.y + 4 }, () => page.evaluate(() => ({ slot: document.querySelector('[data-todo-item][data-drop-slot]')?.getBoundingClientRect().height, ghost: document.querySelector('[data-lifted]')?.getBoundingClientRect().height })))
+    const compactDown = await rows(page)
+    const first = await at(page, 'Bravo')
+    await drag(page, await at(page, 'Delta'), { x: first.x, y: first.y - 6 })
+    check('to-do drag: works the same in compact density, down and back up', tight < roomy && slot.slot === tight && compactDown === 'Bravo Charlie Alpha Delta Finished' && (await rows(page)) === 'Delta Bravo Charlie Alpha Finished', JSON.stringify({ roomy, tight, slot, compactDown, back: await rows(page) }))
+    await density(wasDensity)
+    await until(page, (d) => document.documentElement.dataset.density === d, wasDensity)
+    await sleep(300)
+
+    // A done item stays put.
+    const top = await at(page, 'Delta')
+    const doneLift = await drag(page, await at(page, 'Finished'), top, () => lifted(page))
+    check('to-do drag: a done item does not drag', !doneLift && (await rows(page)) === 'Delta Bravo Charlie Alpha Finished', await rows(page))
+
+    // The checkbox: a press that slides off never drags, a plain click ticks.
+    const box = await at(page, 'Charlie', '[data-todo-toggle]')
+    const boxLift = await drag(page, box, { x: box.x, y: box.y - 60 }, () => lifted(page))
+    check('to-do drag: a press on the checkbox never drags', !boxLift && (await rows(page)) === 'Delta Bravo Charlie Alpha Finished', await rows(page))
+    await page.mouse.click(box.x, box.y)
+    check('to-do drag: a click on the checkbox still ticks', await until(page, () => document.querySelectorAll('[data-todo-item="done"]').length === 2), await rows(page))
+    await sleep(900) // past the double-tick guard
+    const back = await at(page, 'Charlie', '[data-todo-toggle]')
+    await page.mouse.click(back.x, back.y)
+    await until(page, () => document.querySelectorAll('[data-todo-item="done"]').length === 1)
+    check('to-do drag: un-ticking puts it back where it was', (await rows(page)) === 'Delta Bravo Charlie Alpha Finished', await rows(page))
+
+    // Editing: a drag inside the text selects it and moves nothing; typing over it saves as before.
+    const word = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('[data-todo-item]')].find((x) => x.textContent.includes('Alpha')).querySelector('span[title]').getBoundingClientRect()
+      return { x: r.x + 12, y: r.y + r.height / 2 }
+    })
+    await page.mouse.click(word.x, word.y, { count: 2 })
+    const editing = await until(page, () => document.activeElement?.getAttribute('aria-label') === 'Edit to-do')
+    const field = await page.evaluate(() => {
+      const r = document.activeElement.getBoundingClientRect()
+      return { left: r.x + 1, right: r.x + r.width - 6, y: r.y + r.height / 2 }
+    })
+    const editLift = await drag(page, { x: field.right, y: field.y }, { x: field.left, y: field.y - 40 }, () => lifted(page))
+    const picked = await page.evaluate(() => {
+      const el = document.activeElement
+      return el?.getAttribute('aria-label') === 'Edit to-do' ? el.value.slice(el.selectionStart, el.selectionEnd) : null
+    })
+    check('to-do drag: dragging inside an item being edited selects its text and moves nothing', editing && !editLift && picked === 'Alpha' && (await saved()) === 'Delta Finished Bravo Charlie Alpha', `${editing} ${editLift} ${picked} ${await saved()}`)
+    await page.keyboard.type('Echo')
+    await page.keyboard.press('Enter')
+    check('to-do drag: the edit saves in place', await until(page, () => [...document.querySelectorAll('[data-todo-item]')][3]?.textContent === 'Echo'), await rows(page))
+
+    // Bookmarks and stacks drag as before, and a bookmark still can't land in the list.
+    const three = await card(page, 'Link three')
+    await drag(page, await card(page, 'Link one'), { x: three.x, y: three.y + 6 })
+    check('to-do drag: a bookmark still drags inside its stack', (await kids(made.links)) === 'Link two | Link three | Link one', await kids(made.links))
+    await drag(page, await card(page, 'Link two'), await at(page, 'Bravo'))
+    check('to-do drag: a bookmark dropped on the list stays out of it', (await kids(made.todo)) === 'Stackboard to-do list' && (await kids(made.links)).split(' | ').length === 3 && (await rows(page)) === 'Delta Bravo Charlie Echo Finished', `${await kids(made.todo)} / ${await kids(made.links)}`)
+    const head = (t) => page.evaluate((x) => {
+      const r = [...document.querySelectorAll('[id^="stack-"] h3')].find((h) => h.textContent === x).getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, t)
+    const linksHead = await head('Drag links')
+    await drag(page, await head('Errands'), { x: linksHead.x + 20, y: linksHead.y })
+    check('to-do drag: a to-do stack still drags by its header', (await kids(made.space)) === 'Drag links | Errands' && (await rows(page)) === 'Delta Bravo Charlie Echo Finished', await kids(made.space))
+
+    await other.close()
+    await page.close()
+    await control.evaluate(async (id, list) => {
+      await chrome.bookmarks.removeTree(id)
+      await chrome.storage.sync.remove([`todo:${list}`, `todoDue:${list}`])
+    }, made.space, LIST)
+  }
+
+  // ---------- 0.9.16: a website can't ask which sites this browser knows ----------
+  {
+    const shop = await browser.newPage()
+    await shop.setRequestInterception(true)
+    shop.on('request', (req) => (req.url().startsWith('https://shop.example/') ? req.respond({ status: 200, contentType: 'text/html', body: '<!doctype html><title>shop</title>' }) : req.continue()))
+    await shop.goto('https://shop.example/', { waitUntil: 'load' })
+    const ask = `/_favicon/?pageUrl=${encodeURIComponent('https://github.com/')}&size=16`
+    const outside = await shop.evaluate((u) => Promise.all([fetch(u).then((r) => `answered ${r.status}`, () => 'refused'), new Promise((r) => { const i = new Image(); i.onload = () => r('drawn'); i.onerror = () => r('refused'); i.src = u })]), `chrome-extension://${extId}${ask}`)
+    const board = await control.evaluate((u) => new Promise((r) => { const i = new Image(); i.onload = () => r('drawn'); i.onerror = () => r('refused'); i.src = chrome.runtime.getURL(u) }), ask)
+    check('site icons: a website asking for one is refused, and the board still draws it', JSON.stringify([outside, board]) === JSON.stringify([['refused', 'refused'], 'drawn']), JSON.stringify({ outside, board }))
+    await shop.close()
+  }
+
+  // ---------- 0.9.16: open all passes over a link the browser won't open ----------
+  {
+    const made = await control.evaluate(async () => {
+      const { stackableRootId } = await chrome.storage.local.get('stackableRootId')
+      const sp = await chrome.bookmarks.create({ parentId: stackableRootId, title: '🧷 Openall' })
+      const st = await chrome.bookmarks.create({ parentId: sp.id, title: 'Mixed' })
+      for (const [title, url] of [['One', 'https://one.example.com/'], ['Bookmarklet', 'javascript:void(0)'], ['Two', 'https://two.example.com/'], ['Three', 'https://three.example.com/']]) await chrome.bookmarks.create({ parentId: st.id, title, url })
+      localStorage.setItem('stackable:lastSpaceId', sp.id)
+      return sp.id
+    })
+    const p = await openNtp()
+    await p.waitForSelector('button[aria-label="Open all 4 bookmarks as tabs"]', { timeout: 5000 })
+    const before = await control.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.id))
+    await p.evaluate(() => document.querySelector('button[aria-label="Open all 4 bookmarks as tabs"]').click())
+    await sleep(1500)
+    const after = await control.evaluate(async (ids) => {
+      const fresh = (await chrome.tabs.query({})).filter((t) => !ids.includes(t.id))
+      const groups = await Promise.all([...new Set(fresh.map((t) => t.groupId))].map((g) => (g > 0 ? chrome.tabGroups.get(g).then((x) => x.title) : null)))
+      const urls = fresh.map((t) => t.pendingUrl || t.url)
+      await chrome.tabs.remove(fresh.map((t) => t.id))
+      return { urls, groups }
+    }, before)
+    const said = await p.evaluate(() => document.body.innerText.match(/.*Bookmarklet.*(?:can't|won't|couldn't).*|.*(?:can't|won't|couldn't).*Bookmarklet.*/i)?.[0] ?? null)
+    check('open all: a bookmarklet in the stack is passed over, the other links open in one group, and it says so', JSON.stringify(after) === JSON.stringify({ urls: ['https://one.example.com/', 'https://two.example.com/', 'https://three.example.com/'], groups: ['Mixed'] }) && !!said, JSON.stringify({ after, said }))
+    await p.close()
+    await control.evaluate((id) => chrome.bookmarks.removeTree(id), made)
+  }
+
+  // ---------- 0.9.16: links to the browser's own pages and files, and the what's-new note ----------
+  // Chrome refuses a plain link to chrome://, edge:// or file:// even on an extension's page, so a click
+  // on one did nothing. An edge:// address typed into the form was saved as https://edge://...
+  {
+    const until = async (page, fn, arg, ms = 6000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const made = await control.evaluate(async () => {
+      const { stackableRootId } = await chrome.storage.local.get('stackableRootId')
+      const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url })
+      const space = await mk(stackableRootId, '\u{1F9EA} Own pages')
+      const links = await mk(space.id, 'Browser pages')
+      const own = await mk(links.id, 'Version page', 'chrome://version/')
+      const mail = await mk(links.id, 'Write to me', 'mailto:someone@example.com')
+      const was = Object.fromEntries(['stackable:lastSpaceId', 'stackable:whatsNew070', 'stackable:whatsNew0915', 'stackable:whatsNew0916', 'stackable:firstSeen'].map((k) => [k, localStorage.getItem(k)]))
+      localStorage.setItem('stackable:lastSpaceId', space.id)
+      return { space: space.id, links: links.id, own: own.id, mail: mail.id, was }
+    })
+    // A store install starts with file access off, and then only the person can switch it on. (This
+    // unpacked build has it on, so the answer is played here.)
+    {
+      const file = await control.evaluate((st) => chrome.bookmarks.create({ parentId: st, title: 'A file', url: 'file:///C:/stackboard-test/none.txt' }).then((b) => b.id), made.links)
+      const p = await openNtp()
+      await p.bringToFront()
+      await until(p, () => !!document.querySelector('a[href^="file:///C:/stackboard-test"]'))
+      await p.evaluate(() => { Object.defineProperty(chrome.extension, 'isAllowedFileSchemeAccess', { configurable: true, value: async () => false }) })
+      await p.evaluate(() => document.querySelector('a[href^="file:///C:/stackboard-test"]').click())
+      const told = await until(p, () => /turn on "Allow access to file URLs" for Stackboard/.test(document.body.innerText), null, 3000)
+      check('own pages: with file access off, a file link says which switch to turn on', told && p.url().includes('newtab'), await p.evaluate(() => location.href + ' ' + (document.body.innerText.match(/That didn.*/)?.[0] ?? '')).catch((e) => e.message))
+      await p.close()
+      await control.evaluate((id) => chrome.bookmarks.remove(id), file)
+    }
+    const versionTabs = () => control.evaluate(async () => (await chrome.tabs.query({})).filter((t) => (t.pendingUrl || t.url || '').startsWith('chrome://version')).map((t) => ({ id: t.id, active: t.active })))
+    const gotTabs = async (n) => {
+      for (let t = 0; t < 5000; t += 150) {
+        const got = await versionTabs()
+        if (got.length === n) return got
+        await sleep(150)
+      }
+      return versionTabs()
+    }
+    const closeVersion = async () => {
+      const ids = (await versionTabs()).map((t) => t.id)
+      if (ids.length) await control.evaluate((x) => chrome.tabs.remove(x), ids)
+    }
+    const openIt = async () => {
+      const p = await openNtp()
+      await p.bringToFront()
+      await until(p, () => !!document.querySelector('a[href="chrome://version/"]'))
+      return p
+    }
+    const spot = (p, text) => p.evaluate((t) => {
+      const r = [...document.querySelectorAll('[data-card] a')].find((a) => a.textContent.includes(t)).getBoundingClientRect()
+      return { x: r.x + 40, y: r.y + r.height / 2 }
+    }, text)
+
+    let page = await openIt()
+    let at = await spot(page, 'Version page')
+    await page.keyboard.down('Control')
+    await page.mouse.click(at.x, at.y)
+    await page.keyboard.up('Control')
+    const ctrl = await gotTabs(1)
+    await closeVersion()
+    await page.mouse.click(at.x, at.y, { button: 'middle' })
+    const middle = await gotTabs(1)
+    await closeVersion()
+    check('own pages: Ctrl+click and middle-click open a chrome:// link in a background tab', ctrl.length === 1 && !ctrl[0].active && middle.length === 1 && !middle[0].active && page.url().includes('newtab'), JSON.stringify({ ctrl, middle }))
+    await page.bringToFront()
+    await page.mouse.click(at.x, at.y)
+    const plain = await gotTabs(1)
+    check('own pages: a click opens a chrome:// link in this tab', plain.length === 1 && plain[0].active, JSON.stringify(plain))
+    await closeVersion()
+
+    // The form: a new edge:// address, and a rename that leaves the address alone.
+    page = await openIt()
+    const setField = (label, value) => page.evaluate(([l, v]) => {
+      const el = [...document.querySelectorAll('[role="dialog"] form > div')].find((d) => d.textContent.trim().startsWith(l)).querySelector('input')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }, [label, value])
+    const submit = () => page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => /^(Add|Save)$/.test(b.textContent.trim())).click())
+    await page.evaluate(() => [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === 'Add bookmark').click())
+    await until(page, () => !!document.querySelector('[role="dialog"] form'))
+    await setField('URL', 'edge://settings/appearance')
+    await setField('Title', 'Edge looks')
+    await submit()
+    const added = await until(control, async (id) => (await chrome.bookmarks.getChildren(id)).some((b) => b.title === 'Edge looks'), made.links)
+    await until(page, () => !document.querySelector('[role="dialog"]'))
+    await page.evaluate(() => [...document.querySelectorAll('[data-card]')].find((c) => c.textContent.includes('Write to me')).querySelector('[aria-label="Bookmark options"]').click())
+    await until(page, () => [...document.querySelectorAll('[data-card] button')].some((b) => b.textContent.trim() === 'Edit'))
+    await page.evaluate(() => [...document.querySelectorAll('[data-card] button')].find((b) => b.textContent.trim() === 'Edit').click())
+    await until(page, () => !!document.querySelector('[role="dialog"] form'))
+    await setField('Title', 'Mail me')
+    await submit()
+    await until(control, async (id) => (await chrome.bookmarks.get(id))[0].title === 'Mail me', made.mail)
+    const urls = await control.evaluate(async (id) => (await chrome.bookmarks.getChildren(id)).map((b) => `${b.title} ${b.url}`), made.links)
+    check('own pages: the form saves an edge:// address as typed, and a rename leaves a mailto: link alone', added && urls.includes('Edge looks edge://settings/appearance') && urls.includes('Mail me mailto:someone@example.com'), urls.join(' | '))
+    await page.close()
+
+    // The note: after an update, for a board with a to-do list.
+    const pro = await control.evaluate(() => chrome.storage.sync.get(['proEarly', 'proEarlyTodo', 'proTrial', 'proKey']))
+    await control.evaluate(async () => {
+      localStorage.setItem('stackable:firstSeen', String(Date.now() - 40 * 86400000))
+      localStorage.setItem('stackable:whatsNew070', '-1')
+      localStorage.setItem('stackable:whatsNew0915', '-1')
+      localStorage.removeItem('stackable:whatsNew0916')
+      await chrome.storage.sync.remove(['proEarly', 'proEarlyTodo', 'proTrial', 'proKey'])
+    })
+    await askWorker(control, { type: 'e2e-updated-from', previousVersion: '0.9.16', whatsNew0916: true })
+    const same = await control.evaluate(async () => (await chrome.storage.local.get('whatsNew0916')).whatsNew0916 ?? null)
+    await askWorker(control, { type: 'e2e-updated-from', previousVersion: '0.9.15', whatsNew0916: true })
+    const lists = await control.evaluate(async () => (await chrome.bookmarks.search({ url: 'https://getstackboard.com/todo' })).length + (await chrome.bookmarks.search('getstackboard.com/todo')).length)
+    const none = await openNtp()
+    await sleep(2500)
+    const without = await none.evaluate(() => !!document.querySelector('[data-whats-new-0916]'))
+    await none.close()
+    await control.evaluate(async (space) => {
+      const f = await chrome.bookmarks.create({ parentId: space, title: 'Chores' })
+      await chrome.bookmarks.create({ parentId: f.id, title: 'Stackboard to-do list', url: 'https://getstackboard.com/todo#note0916testlist' })
+    }, made.space)
+    const noted = await openNtp()
+    const up = await until(noted, () => !!document.querySelector('[data-whats-new-0916]'))
+    const lines = await noted.evaluate(() => [...document.querySelectorAll('[data-whats-new-0916] li')].map((li) => li.innerText.trim()))
+    await noted.screenshot({ path: path.join(SHOTS, '916-whats-new.png') })
+    await noted.evaluate(() => [...document.querySelectorAll('[data-whats-new-0916] button')].find((b) => b.textContent.trim() === 'Got it')?.click())
+    await sleep(300)
+    const gone = await noted.evaluate(() => !document.querySelector('[data-whats-new-0916]') && localStorage.getItem('stackable:whatsNew0916') === '-1')
+    check("what's new 0.9.16: only after an update from before it, only with a to-do list, and Got it retires it", same === null && without === lists > 0 && up && lines.length === 2 && gone, JSON.stringify({ same, lists, without, up, lines, gone }))
+    await noted.close()
+    await control.evaluate(async (m, p) => {
+      await chrome.storage.local.remove('whatsNew0916')
+      if (Object.keys(p).length) await chrome.storage.sync.set(p)
+      for (const [k, v] of Object.entries(m.was)) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)
+      await chrome.bookmarks.removeTree(m.space)
+    }, made, pro)
+    await control.bringToFront()
+  }
+
+  // ---------- 0.9.16: links and lists the board doesn't show ----------
+  // Links saved with the browser's own star button can land straight in a space's folder, in a to-do
+  // stack's folder or in the Stackboard folder, and a list can be moved inside another stack. The board
+  // shows none of them. A delete has to say so, and every backup has to hold them.
+  {
+    const until = async (page, fn, arg, ms = 8000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const made = await control.evaluate(async () => {
+      const { stackableRootId: root } = await chrome.storage.local.get('stackableRootId')
+      const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url }).then((b) => b.id)
+      const space = await mk(root, '🗃 Unseen')
+      const docs = await mk(space, 'Docs')
+      await mk(docs, 'On the board', 'https://unseen.example/board')
+      const nested = await mk(docs, 'Nested list')
+      await mk(nested, 'Stackboard to-do list', 'https://getstackboard.com/todo#unseennestedlist')
+      const todo = await mk(space, 'Chores')
+      await mk(todo, 'Stackboard to-do list', 'https://getstackboard.com/todo#unseenchoreslist')
+      await mk(todo, 'In the to-do folder', 'https://unseen.example/todo-folder')
+      for (let i = 0; i < 3; i++) await mk(space, `Starred ${i}`, `https://unseen.example/starred/${i}`)
+      const loose = await mk(root, 'Starred at the top', 'https://unseen.example/top')
+      // A list's folder dropped one level too high: the board takes it for a space with nothing in it.
+      const lifted = await mk(root, '⚡ Lifted')
+      await mk(lifted, 'Stackboard to-do list', 'https://getstackboard.com/todo#unseenliftedlist')
+      const item = (id, text) => ({ id, text, done: false, at: 1 })
+      await chrome.storage.sync.set({ 'todo:unseenliftedlist': { v: 1, items: [item('u3', 'Buy stamps')] } })
+      await chrome.storage.sync.set({ 'todo:unseennestedlist': { v: 1, items: [item('u1', 'Call mum')] }, 'todo:unseenchoreslist': { v: 1, items: [item('u2', 'Pay rent')] } })
+      const last = localStorage.getItem('stackable:lastSpaceId')
+      localStorage.setItem('stackable:lastSpaceId', space)
+      return { root, space, docs, loose, lifted, last }
+    })
+    const shapeOf = (id) => control.evaluate(async (id) => {
+      const [n] = await chrome.bookmarks.getSubTree(id)
+      const walk = (x) => (x.url ? (x.url.includes('/todo#') ? 'LIST' : x.title) : { [x.title]: (x.children ?? []).map(walk) })
+      return walk(n)
+    }, id)
+
+    // Export: the file is read in the page, and nothing is downloaded.
+    const p = await openNtp(() => !!document.querySelector('[data-export-button]'))
+    await p.bringToFront()
+    await p.evaluate(() => {
+      const real = URL.createObjectURL.bind(URL)
+      URL.createObjectURL = (b) => (b.text().then((t) => (window.__exported = t)), real(b))
+      HTMLAnchorElement.prototype.click = function () { if (!this.download) this.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) }
+      document.querySelector('[data-export-button]').click()
+    })
+    await until(p, () => !!window.__exported)
+    const backup = JSON.parse(await p.evaluate(() => window.__exported ?? '{}'))
+    const mine = (backup.spaces ?? []).find((s) => s.name === 'Unseen')
+    const links = (st) => (st?.bookmarks ?? []).map((b) => b.title).join(',')
+    const stack = (name) => mine?.stacks.find((s) => s.name === name)
+    check(
+      "export: links outside a stack, links in a to-do stack's folder and a list inside a stack are all in the file",
+      links(stack('Links outside a stack')) === 'Starred 0,Starred 1,Starred 2' &&
+        links(stack('Chores')) === 'In the to-do folder' &&
+        stack('Chores')?.todo?.[0]?.text === 'Pay rent' &&
+        stack('Docs')?.folders?.[0]?.todo?.[0]?.text === 'Call mum' &&
+        (backup.spaces ?? []).some((s) => s.name === 'Links outside a space' && s.stacks.some((st) => links(st).includes('Starred at the top'))),
+      JSON.stringify(mine ?? backup).slice(0, 700),
+    )
+    const lifted = (backup.spaces ?? []).find((s) => s.name === 'Lifted')
+    check('export: a list whose folder sits beside the spaces is in the file with its items', !!lifted?.stacks.some((st) => st.name === 'Lifted' && st.todo?.[0]?.text === 'Buy stamps'), JSON.stringify(lifted ?? null))
+    await p.close()
+
+    // Import: the same file, with one address the browser refuses added in the middle.
+    const s = await openNtp(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Settings'))
+    await s.bringToFront()
+    await s.evaluate(() => {
+      HTMLInputElement.prototype.click = function () { window.__picker = this }
+      ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Settings').click()
+    })
+    const importButton = () => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Import JSON')
+    await until(s, `!!(${importButton})()`)
+    await s.evaluate(`(${importButton})().click()`)
+    await until(s, () => !!window.__picker)
+    const held = await s.evaluate(`(${importButton})().disabled`)
+    await s.evaluate(() => window.__picker.dispatchEvent(new Event('cancel')))
+    const freed = await until(s, `!(${importButton})().disabled`, null, 2000)
+    check('import: cancelling the file dialog leaves Import and Export usable', held && freed, JSON.stringify({ held, freed }))
+    if (!freed) { // so the next check runs on a page that can still import
+      await s.reload()
+      await until(s, () => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Settings'))
+      await s.evaluate(() => {
+        HTMLInputElement.prototype.click = function () { window.__picker = this }
+        ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Settings').click()
+      })
+      await until(s, `!!(${importButton})()`)
+    }
+    const file = { version: 1, exportedAt: new Date().toISOString(), spaces: mine ? [{ ...mine, name: 'Unseen copy' }] : [] }
+    file.spaces[0]?.stacks[0]?.bookmarks.unshift({ title: 'Refused', url: 'https://%s.example/' })
+    await s.evaluate((text) => {
+      window.__picker = null
+      ;[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Import JSON').click()
+      const dt = new DataTransfer()
+      dt.items.add(new File([text], 'backup.json', { type: 'application/json' }))
+      window.__picker.files = dt.files
+      window.__picker.dispatchEvent(new Event('change'))
+    }, JSON.stringify(file))
+    const imported = await until(s, () => /Imported 1 space\./.test(document.querySelector('[role=dialog]')?.innerText ?? ''))
+    const status = await s.evaluate(() => document.querySelector('[role=dialog]')?.innerText.match(/Imported 1 space.*|.*Invalid URL.*/)?.[0] ?? '')
+    const copyId = await control.evaluate(async (root) => (await chrome.bookmarks.getChildren(root)).find((k) => k.title.includes('Unseen copy'))?.id ?? null, made.root)
+    const copy = copyId ? await shapeOf(copyId) : null
+    check(
+      'import: a refused address is passed over and counted, and everything else arrives',
+      imported && status === "Imported 1 space. Left out: 1 link your browser wouldn't save." &&
+        JSON.stringify(Object.values(copy ?? {})[0]) === JSON.stringify([{ Docs: ['On the board', { 'Nested list': ['LIST'] }] }, { Chores: ['LIST', 'In the to-do folder'] }, { 'Links outside a stack': ['Starred 0', 'Starred 1', 'Starred 2'] }]),
+      JSON.stringify({ status, copy }),
+    )
+    const items = await control.evaluate(async (id) => {
+      if (!id) return []
+      const [n] = await chrome.bookmarks.getSubTree(id)
+      const ids = []
+      const walk = (x) => { if (x.url?.includes('/todo#')) ids.push(x.url.split('#')[1]); (x.children ?? []).forEach(walk) }
+      walk(n)
+      const got = await chrome.storage.sync.get(ids.map((i) => `todo:${i}`))
+      const texts = ids.map((i) => got[`todo:${i}`]?.items.map((x) => x.text).join())
+      await chrome.bookmarks.removeTree(id)
+      await chrome.storage.sync.remove(ids.map((i) => `todo:${i}`))
+      return texts
+    }, copyId)
+    check('import: both lists come back with their items, the one inside a stack too', items.join('|') === 'Call mum|Pay rent', items.join('|'))
+    await s.close()
+
+    // Delete: the dialog and the toast count them, and Undo brings them all back.
+    const d = await openNtp(() => document.querySelector('main h1')?.textContent === 'Unseen')
+    await d.bringToFront()
+    const askDelete = async (name = 'Unseen') => {
+      await d.evaluate((n) => [...document.querySelectorAll('aside .group')].find((r) => r.textContent.includes(n)).querySelector('[aria-label="Space options"]').click(), name)
+      await sleep(200)
+      await d.evaluate(() => [...document.querySelectorAll('aside button')].find((b) => b.textContent.trim() === 'Delete').click())
+      await until(d, () => !!document.querySelector('[role=dialog]'))
+      return d.evaluate(() => document.querySelector('[role=dialog]').innerText.replace(/\s+/g, ' '))
+    }
+    const confirmDelete = async () => {
+      await d.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].filter((b) => b.textContent.trim() === 'Delete').pop().click())
+      await until(d, () => document.querySelector('.toast')?.textContent.includes('Deleted'))
+      return d.evaluate(() => document.querySelector('.toast')?.innerText.replace(/\s+/g, ' ') ?? '')
+    }
+    const undo = () => d.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => b.textContent.includes('Undo'))?.click())
+    const was = JSON.stringify(await shapeOf(made.space))
+    const said = await askDelete()
+    await d.screenshot({ path: path.join(SHOTS, '916-delete-unseen.png') })
+    const toast = await confirmDelete()
+    check("delete a space: the dialog names the links the board doesn't show, and the toast counts every link", /That includes 4 links and 1 to-do list in this space's folder that the board doesn't show/.test(said) && /2 stacks, 5 links, 1 to-do list/.test(toast), JSON.stringify({ said, toast }))
+    await undo()
+    await until(d, () => document.querySelector('.toast')?.textContent.includes('Restored'))
+    const spaceNow = () => control.evaluate(async (root) => (await chrome.bookmarks.getChildren(root)).find((k) => k.title.includes('Unseen'))?.id ?? null, made.root)
+    let id = await spaceNow()
+    check('delete a space: Undo brings back the links outside its stacks too', !!id && JSON.stringify(await shapeOf(id)) === was, id ? JSON.stringify(await shapeOf(id)) : 'gone')
+
+    const liftedSaid = await askDelete('Lifted')
+    await d.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Cancel').click())
+    await until(d, () => !document.querySelector('[role=dialog]'))
+    check('delete a space: a list its folder holds is named first', /That includes 1 to-do list in this space's folder/.test(liftedSaid), liftedSaid)
+
+    // Undo when something goes wrong: the page has the only copy, so it stays on offer.
+    await until(d, () => document.querySelector('main h1')?.textContent === 'Unseen')
+    await askDelete()
+    await confirmDelete()
+    await d.evaluate(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime)
+      const create = chrome.bookmarks.create.bind(chrome.bookmarks)
+      window.__mend = () => { chrome.runtime.sendMessage = real; chrome.bookmarks.create = create }
+      chrome.runtime.sendMessage = async (m, ...rest) => (m?.type === 'undo-delete' ? { error: 'played by the test' } : real(m, ...rest))
+      chrome.bookmarks.create = async () => { throw new Error('played by the test') }
+    })
+    await undo()
+    await until(d, () => /Couldn.t restore/.test(document.querySelector('.toast')?.textContent ?? ''))
+    const again = await d.evaluate(() => ({ text: document.querySelector('.toast')?.innerText.replace(/\s+/g, ' '), undo: [...document.querySelectorAll('.toast button')].some((b) => b.textContent.includes('Undo')) }))
+    await d.evaluate(() => window.__mend())
+    await undo()
+    const second = await until(d, () => document.querySelector('.toast')?.textContent.includes('Restored'), null, 5000)
+    id = await spaceNow()
+    check('undo that fails: it says so, keeps Undo, and a second try brings the space back', again.undo && second && !!id && JSON.stringify(await shapeOf(id)) === was, JSON.stringify({ again, second, id }))
+    await d.close()
+
+    // A big space, Undo, and the tab closed straight after: all of it still comes back.
+    const N = 600
+    const big = await control.evaluate(async (root, N) => {
+      const sp = await chrome.bookmarks.create({ parentId: root, title: '🐘 Big' })
+      for (let s = 0; s < 6; s++) {
+        const st = await chrome.bookmarks.create({ parentId: sp.id, title: `Part ${s}` })
+        await Promise.all(Array.from({ length: N / 6 }, (_, i) => chrome.bookmarks.create({ parentId: st.id, title: `B${s}-${i}`, url: `https://big.example/${s}/${i}` })))
+      }
+      localStorage.setItem('stackable:lastSpaceId', sp.id)
+      return sp.id
+    }, made.root, N)
+    const count = () => control.evaluate(async () => {
+      let n = 0
+      const walk = (x) => { if (x.url?.startsWith('https://big.example/')) n++; (x.children ?? []).forEach(walk) }
+      ;(await chrome.bookmarks.getTree()).forEach(walk)
+      return n
+    })
+    const g = await openNtp(() => document.querySelector('main h1')?.textContent === 'Big')
+    await g.bringToFront()
+    await g.evaluate(() => [...document.querySelectorAll('aside .group')].find((r) => r.textContent.includes('Big')).querySelector('[aria-label="Space options"]').click())
+    await sleep(200)
+    await g.evaluate(() => [...document.querySelectorAll('aside button')].find((b) => b.textContent.trim() === 'Delete').click())
+    await until(g, () => !!document.querySelector('[role=dialog]'))
+    await g.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].filter((b) => b.textContent.trim() === 'Delete').pop().click())
+    await until(g, () => document.querySelector('.toast')?.textContent.includes('Deleted'), null, 15000)
+    const gone = await count()
+    await g.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => b.textContent.includes('Undo')).click())
+    await sleep(60)
+    await g.close()
+    let back = await count()
+    for (let still = 0; back < N && still < 12; ) {
+      await sleep(250)
+      const n = await count()
+      still = n === back ? still + 1 : 0
+      back = n
+    }
+    check('undo: closing the tab straight after still brings the whole space back', gone === 0 && back === N, JSON.stringify({ gone, back, of: N }))
+
+    await control.evaluate(async (m) => {
+      for (const k of await chrome.bookmarks.getChildren(m.root)) {
+        if (/Unseen|Big$/.test(k.title)) await chrome.bookmarks.removeTree(k.id)
+        else if (k.url?.startsWith('https://unseen.example/')) await chrome.bookmarks.remove(k.id)
+      }
+      await chrome.bookmarks.removeTree(m.lifted).catch(() => {})
+      await chrome.storage.sync.remove(['todo:unseennestedlist', 'todo:unseenchoreslist', 'todo:unseenliftedlist'])
+      m.last === null ? localStorage.removeItem('stackable:lastSpaceId') : localStorage.setItem('stackable:lastSpaceId', m.last)
+    }, made)
+    await control.bringToFront()
+  }
+
+  // ---------- 0.9.16: a to-do emptied, a date typed, a word composed ----------
+  {
+    const until = async (page, fn, arg, ms = 6000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const L = 'typedlist0916abc'
+    const pro = await control.evaluate(() => chrome.storage.sync.get(['proTrial', 'todayStrip']))
+    const made = await control.evaluate(async (L) => {
+      const { stackableRootId: root } = await chrome.storage.local.get('stackableRootId')
+      const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url }).then((b) => b.id)
+      const space = await mk(root, '⌨ Typing')
+      const st = await mk(space, 'Typed')
+      await mk(st, 'Stackboard to-do list', 'https://getstackboard.com/todo#' + L)
+      const item = (id, text) => ({ id, text, done: false, at: 1 })
+      await chrome.storage.sync.set({
+        proTrial: { startedAt: Date.now() },
+        ['todo:' + L]: { v: 1, items: [item('t1', 'Call mum'), item('t2', 'Water plants')] },
+        ['todoDue:' + L]: { t1: { d: '2031-12-31', r: 'w' } },
+      })
+      const last = localStorage.getItem('stackable:lastSpaceId')
+      localStorage.setItem('stackable:lastSpaceId', space)
+      return { space, st, last }
+    }, L)
+    const list = () => control.evaluate(async (L) => {
+      const got = await chrome.storage.sync.get(['todo:' + L, 'todoDue:' + L])
+      return { items: (got['todo:' + L]?.items ?? []).map((i) => i.text), due: got['todoDue:' + L] ?? {} }
+    }, L)
+    const p = await openNtp(() => document.querySelectorAll('[data-todo-item]').length === 2)
+    await p.bringToFront()
+    const edit = async (text) => {
+      const at = await p.evaluate((t) => {
+        const r = [...document.querySelectorAll('[data-todo-item] span')].find((x) => x.textContent === t).getBoundingClientRect()
+        return { x: r.x + 8, y: r.y + r.height / 2 }
+      }, text)
+      await p.mouse.click(at.x, at.y, { clickCount: 2 })
+      await until(p, () => document.activeElement?.getAttribute('aria-label') === 'Edit to-do')
+      await p.keyboard.down('Control')
+      await p.keyboard.press('A')
+      await p.keyboard.up('Control')
+      await p.keyboard.press('Backspace')
+    }
+
+    await edit('Call mum')
+    await p.evaluate(() => document.activeElement.blur()) // what switching tabs does
+    await sleep(500)
+    const left = await list()
+    check('to-do: emptied and left, it keeps its text, date and repeat', left.items.join() === 'Call mum,Water plants' && left.due.t1?.d === '2031-12-31' && left.due.t1?.r === 'w', JSON.stringify(left))
+    if (left.items.includes('Water plants')) {
+      await edit('Water plants')
+      await p.keyboard.press('Enter')
+      const offered = await until(p, () => /Water plants/.test(document.querySelector('.toast')?.textContent ?? '') && [...document.querySelectorAll('.toast button')].some((b) => b.textContent.includes('Undo')), null, 2500)
+      const cut = await list()
+      await p.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => b.textContent.includes('Undo'))?.click())
+      await sleep(500)
+      const undone = await list()
+      check('to-do: emptied and entered, it goes with Undo on offer', offered && !cut.items.includes('Water plants') && undone.items.includes('Water plants'), JSON.stringify({ offered, cut, undone }))
+    }
+
+    // A date typed into Pick a date, key by key: the year passes through 0002, 0020 and 0202.
+    await control.evaluate((L) => chrome.storage.sync.set({ ['todo:' + L]: { v: 1, items: [{ id: 't9', text: 'Renew passport', done: false, at: 1 }] } }), L)
+    await until(p, () => document.querySelector('[data-todo-item]')?.textContent.includes('Renew passport'))
+    await p.evaluate(() => document.querySelector('[data-todo-due-button]').click())
+    await until(p, () => !!document.querySelector('[data-due-date]'))
+    const box = await (await p.$('[data-due-date]')).boundingBox()
+    await p.mouse.click(box.x + 12, box.y + box.height / 2)
+    const order = await p.evaluate(() => new Intl.DateTimeFormat().formatToParts(new Date(2027, 11, 25)).filter((x) => x.type !== 'literal').map((x) => x.type))
+    await p.keyboard.type(order.map((o) => ({ day: '25', month: '12', year: '2027' })[o]).join(''))
+    await sleep(600)
+    const typed = await list()
+    check('to-do dates: a date can be typed into Pick a date', typed.due.t9?.d === '2027-12-25', JSON.stringify({ order, typed, field: await p.evaluate(() => document.querySelector('[data-due-date]')?.value ?? null) }))
+    await p.keyboard.press('Escape')
+
+    // Enter that accepts a word from an input method belongs to the input method.
+    await p.evaluate(() => {
+      const el = document.querySelector('[data-todo-input]')
+      el.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'かいもの')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const enter = (composing) => p.evaluate((c) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: c ? 229 : 13, isComposing: c, bubbles: true, cancelable: true })), composing)
+    await enter(true)
+    await sleep(400)
+    const half = await list()
+    await enter(false)
+    await sleep(400)
+    const whole = await list()
+    check('to-do: Enter that finishes a word being composed adds nothing; the next Enter does', half.items.length === 1 && whole.items.includes('かいもの'), JSON.stringify({ half: half.items, whole: whole.items }))
+    await p.close()
+
+    // The weekly sweep: a list whose folder was moved out of Stackboard keeps its items for when it's moved back.
+    const AWAY = 'awaylist0916abcd'
+    const GONE = 'gonelist0916abcd'
+    const out = await control.evaluate(async (AWAY, GONE) => {
+      const f = await chrome.bookmarks.create({ parentId: '1', title: 'Moved out' })
+      await chrome.bookmarks.create({ parentId: f.id, title: 'Stackboard to-do list', url: 'https://getstackboard.com/todo#' + AWAY })
+      const old = { v: 1, items: [{ id: 'x', text: 'Still here', done: false, at: 1 }], orphanSince: Date.now() - 8 * 86400000 }
+      await chrome.storage.sync.set({ ['todo:' + AWAY]: old, ['todo:' + GONE]: old })
+      return f.id
+    }, AWAY, GONE)
+    const q = await openNtp()
+    let swept = {}
+    for (let t = 0; t < 9000; t += 300) {
+      swept = await control.evaluate(async (a, b) => { const g = await chrome.storage.sync.get(['todo:' + a, 'todo:' + b]); return { away: g['todo:' + a]?.items?.length ?? 0, gone: g['todo:' + b]?.items?.length ?? 0 } }, AWAY, GONE)
+      if (!swept.gone) break
+      await sleep(300)
+    }
+    check('to-do sweep: a list whose folder sits elsewhere in the bookmarks is kept; one with no folder left goes', swept.away === 1 && swept.gone === 0, JSON.stringify(swept))
+    await q.close()
+
+    await control.evaluate(async (m, out, keys, pro) => {
+      await chrome.bookmarks.removeTree(m.space)
+      await chrome.bookmarks.removeTree(out)
+      await chrome.storage.sync.remove([...keys, 'proTrial', 'todayStrip'])
+      if (Object.keys(pro).length) await chrome.storage.sync.set(pro)
+      m.last === null ? localStorage.removeItem('stackable:lastSpaceId') : localStorage.setItem('stackable:lastSpaceId', m.last)
+    }, made, out, [`todo:${L}`, `todoDue:${L}`, `todo:${AWAY}`, `todo:${GONE}`], pro)
+    await control.bringToFront()
+  }
+
+  // ---------- 0.9.16: site icons a few at a time, Enter in the bookmark form ----------
+  {
+    const until = async (page, fn, arg, ms = 6000) => {
+      for (let t = 0; t < ms; t += 150) {
+        if (await page.evaluate(fn, arg).catch(() => false)) return true
+        await sleep(150)
+      }
+      return false
+    }
+    const made = await control.evaluate(async () => {
+      const { stackableRootId: root } = await chrome.storage.local.get('stackableRootId')
+      const mk = (parentId, title, url) => chrome.bookmarks.create({ parentId, title, url }).then((b) => b.id)
+      const space = await mk(root, '🧿 Icons')
+      const many = await mk(space, 'Many')
+      for (let i = 0; i < 80; i++) await mk(many, `Icon ${i}`, `https://icon${i}.example/`)
+      const typed = await mk(space, 'By hand')
+      const last = localStorage.getItem('stackable:lastSpaceId')
+      localStorage.setItem('stackable:lastSpaceId', space)
+      return { space, typed, last }
+    })
+    const p = await browser.newPage()
+    p.on('pageerror', (e) => errors.push(`icons: ${e.message}`))
+    // Counts the icon requests under way at once (the images the check reads, not the ones on the cards).
+    // Twelve at most, plus the one just answered: its place is given on before the count below goes down.
+    await p.evaluateOnNewDocument(() => {
+      const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
+      window.__icons = { now: 0, most: 0, asked: 0 }
+      Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        ...src,
+        set(v) {
+          if (String(v).includes('_favicon')) {
+            const n = window.__icons
+            n.asked++
+            n.most = Math.max(n.most, ++n.now)
+            const done = () => n.now--
+            this.addEventListener('load', done, { once: true })
+            this.addEventListener('error', done, { once: true })
+          }
+          src.set.call(this, v)
+        },
+      })
+    })
+    await p.setViewport({ width: 1400, height: 900 })
+    await p.goto(NTP)
+    await until(p, () => document.querySelectorAll('[data-card]').length === 80)
+    const drawn = await until(p, () => window.__icons.now === 0 && [...document.querySelectorAll('[data-card]')].every((c) => c.querySelector('[style*="--sb-tint"], img')), null, 20000)
+    const icons = await p.evaluate(() => window.__icons)
+    check('site icons: a board of 80 links asks for a few at a time, and every link gets its icon or letter', drawn && icons.asked >= 80 && icons.most <= 13, JSON.stringify({ drawn, ...icons }))
+
+    // Enter in either field saves, once.
+    await p.bringToFront()
+    const byHand = () => control.evaluate(async (id) => (await chrome.bookmarks.getChildren(id)).map((b) => `${b.title} ${b.url}`), made.typed)
+    await p.evaluate((id) => [...document.querySelectorAll(`#stack-${id} button`)].find((b) => b.textContent.trim() === 'Add bookmark').click(), made.typed)
+    await until(p, () => !!document.querySelector('[role="dialog"] form'))
+    await p.keyboard.press('Enter') // nothing typed yet: nothing happens
+    await p.keyboard.type('https://typed.example/')
+    await p.keyboard.press('Enter')
+    const closed = await until(p, () => !document.querySelector('[role="dialog"]'))
+    const added = await byHand()
+    await until(p, (id) => !!document.querySelector(`#stack-${id} [data-card]`), made.typed)
+    await p.evaluate((id) => document.querySelector(`#stack-${id} [aria-label="Bookmark options"]`)?.click(), made.typed)
+    await until(p, () => [...document.querySelectorAll('[data-card] button')].some((b) => b.textContent.trim() === 'Edit'), null, 2000)
+    await p.evaluate(() => [...document.querySelectorAll('[data-card] button')].find((b) => b.textContent.trim() === 'Edit')?.click())
+    await until(p, () => !!document.querySelector('[role="dialog"] form'), null, 2000)
+    await p.keyboard.press('Tab')
+    await p.keyboard.type('Typed by hand')
+    await p.keyboard.press('Enter')
+    const saved = await until(p, () => !document.querySelector('[role="dialog"]'), null, 3000)
+    const renamed = await byHand()
+    check('bookmark form: Enter adds the link and saves a new title', closed && added.length === 1 && saved && renamed.join() === 'Typed by hand https://typed.example/', JSON.stringify({ closed, added, saved, renamed }))
+    await p.close()
+    await control.evaluate(async (m) => {
+      await chrome.bookmarks.removeTree(m.space)
+      m.last === null ? localStorage.removeItem('stackable:lastSpaceId') : localStorage.setItem('stackable:lastSpaceId', m.last)
+    }, made)
+    await control.bringToFront()
+  }
+
   // ---------- 0.7.1: clean up your board (Pro) ----------
   // Copies of one link are found and every extra copy is ticked; removing takes one click and Undo
   // puts it back in place. The reachability check needs no host permission: a dead domain comes
@@ -2023,7 +2889,16 @@ try {
     const remembered = await control.evaluate(async () => (await chrome.storage.local.get('tidyNotice2')).tidyNotice2 === true)
     check('tidy: the notice is remembered', remembered)
 
+    // 0.9.16: each move slowed down here, as on a big space. The button says it's sorting, and leaving asks first.
+    const leaving = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+    await page.evaluate(() => {
+      const move = chrome.bookmarks.move.bind(chrome.bookmarks)
+      window.__quickMoves = () => { chrome.bookmarks.move = move }
+      chrome.bookmarks.move = async (...a) => { await new Promise((r) => setTimeout(r, 200)); return move(...a) }
+    })
     await page.evaluate(() => document.querySelector('[data-tidy-apply]').click())
+    const sorting = await until(page, () => /Sorting/.test(document.querySelector('[data-tidy-button]')?.textContent ?? ''), 1500)
+    const asks = await leaving()
     let after = ''
     for (let t = 0; t < 40 && after !== 'Alpha:Alpha one+Alpha two | Beta:Beta one+Beta two | Gamma:Gamma one'; t++) {
       await sleep(150)
@@ -2031,6 +2906,9 @@ try {
     }
     check('tidy: apply makes the stacks and moves the links into them', after === 'Alpha:Alpha one+Alpha two | Beta:Beta one+Beta two | Gamma:Gamma one', after)
     check('tidy: links keep their ids', (await idsOf(spaceId)) === beforeIds)
+    const settled = await until(page, () => document.querySelector('[data-tidy-button]')?.textContent.trim() === 'Tidy' && (document.querySelector('.toast')?.textContent ?? '').includes('Tidied'))
+    check('tidy: while links move the button says so and closing the tab asks first; both stop when it is done', sorting && asks && settled && !(await leaving()), JSON.stringify({ sorting, asks, settled }))
+    await page.evaluate(() => window.__quickMoves())
     const toast = await page.evaluate(() => document.querySelector('.toast')?.textContent ?? '')
     check('tidy: the toast offers Undo', toast.includes('Tidied') && toast.includes('Undo'), toast)
     // 0.9.5: a paid key sees no change: no "free once", no free flag, no free-tidy line, and the free tidy stays unused.
@@ -2233,6 +3111,10 @@ try {
     const stored = () => control.evaluate(async () => ({ looks: (await chrome.storage.local.get('looks')).looks ?? null, mode: (await chrome.storage.local.get('appearance')).appearance?.mode, mirror: JSON.parse(localStorage.getItem('stackable:appearance') || 'null')?.look ?? null }))
     const MODE_TIME = '[role=radiogroup][aria-label="Mode"] [data-option="time"]'
 
+    // Chrome closes the toolbar popup as soon as it loses focus. Earlier checks open it as a tab and leave
+    // it there, where it answers a look change with the Pro state it started with and can write the boot
+    // copy last (traced 23 Dec: about half the kit runs since 8 Dec failed "time of day" on it).
+    for (const pg of await browser.pages()) if (pg.url().includes('/popup.html')) await pg.close()
     // A free board on Light, nothing saved for Pro. The free background stays as it is: a Pro
     // wallpaper shows in its place, and swapping a picture off and on makes open tabs reload it.
     await control.evaluate(async () => {
@@ -2714,6 +3596,49 @@ try {
     await ctrlK(bar)
     const opened = await until(bar, () => !!document.querySelector('[data-command-bar]') && document.activeElement?.hasAttribute('data-command-input'))
     check('command bar: Ctrl+K opens it with the cursor in it', opened)
+    // 0.9.16: the Enter that accepts a word from a Japanese, Chinese or Korean keyboard belongs to the
+    // keyboard. It used to run the top row, and Esc used to close the bar mid-word.
+    const composing = (p, sel, key) => p.evaluate((s, k) => {
+      document.querySelector(s).dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, keyCode: 229, isComposing: true, bubbles: true, cancelable: true }))
+    }, sel, key)
+    await composing(bar, '[data-command-input]', 'Enter')
+    await sleep(250)
+    const afterEnter = await bar.evaluate(() => !!document.querySelector('[data-command-bar]')).catch(() => false)
+    if (afterEnter) await composing(bar, '[data-command-input]', 'Escape')
+    await sleep(250)
+    const afterEsc = await bar.evaluate(() => !!document.querySelector('[data-command-bar]')).catch(() => false)
+    check('command bar: Enter and Esc that finish a word being composed do nothing else', afterEnter && afterEsc, JSON.stringify({ afterEnter, afterEsc }))
+    // The toolbar popup's Link name, over a page of a site the board has: Enter saves to the suggested stack.
+    const kin = await control.evaluate(async () => {
+      const { stackableRootId: root } = await chrome.storage.local.get('stackableRootId')
+      const space = await chrome.bookmarks.create({ parentId: root, title: 'Composed' })
+      const st = await chrome.bookmarks.create({ parentId: space.id, title: 'Guides' })
+      await chrome.bookmarks.create({ parentId: st.id, title: 'Guide', url: 'https://docs.composed.example/guide' })
+      return space.id
+    })
+    const pu = await browser.newPage()
+    await pu.evaluateOnNewDocument(() => {
+      const real = chrome.tabs.query.bind(chrome.tabs)
+      chrome.tabs.query = async (q) => (q.active && q.currentWindow ? [{ id: 1, index: 0, url: 'https://docs.composed.example/new', title: 'New page' }] : q.highlighted ? [] : real(q))
+      window.close = () => (window.__closed = true)
+    })
+    await pu.goto(NTP.replace('newtab.html', 'popup.html'), { waitUntil: 'load' })
+    const offered = await until(pu, () => !!document.querySelector('[data-suggested-stack]'))
+    const savedAs = () => control.evaluate(async () => (await chrome.bookmarks.search({ url: 'https://docs.composed.example/new' })).map((b) => b.title).join())
+    await composing(pu, 'input[placeholder="Title for the bookmark"]', 'Enter')
+    await sleep(700)
+    const midWord = { saved: await savedAs(), closed: await pu.evaluate(() => !!window.__closed) }
+    await pu.evaluate(() => document.querySelector('input[placeholder="Title for the bookmark"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    await until(pu, () => !!window.__closed, null, 4000)
+    const plain = await savedAs()
+    check('popup: the Enter that finishes a word being composed saves nothing; the next one saves', offered && midWord.saved === '' && !midWord.closed && plain === 'New page', JSON.stringify({ offered, midWord, plain }))
+    await pu.close()
+    await control.evaluate((id) => chrome.bookmarks.removeTree(id), kin)
+    await bar.bringToFront()
+    if (!afterEsc) {
+      await ctrlK(bar)
+      await until(bar, () => !!document.querySelector('[data-command-input]'))
+    }
     await bar.keyboard.type('rule test')
     await sleep(300)
     await bar.screenshot({ path: path.join(SHOTS, '91-command-bar.png') })
@@ -2987,10 +3912,10 @@ try {
     const linksIn = (id) => control.evaluate(async (s) => (await chrome.bookmarks.getChildren(s)).filter((c) => c.url).map((c) => `${c.title}|${c.url}`), id)
 
     // The popup, with a web page as the current tab and the AI pick endpoint stubbed (delay in ms).
-    const openPopup = async (tab, delay = 0) => {
+    const openPopup = async (tab, delay = 0, refuse = '') => {
       const pop = await browser.newPage()
       pop.on('pageerror', (e) => errors.push(`file popup: ${e.message}`))
-      await pop.evaluateOnNewDocument((tab, delay) => {
+      await pop.evaluateOnNewDocument((tab, delay, refuse) => {
         const real = chrome.tabs.query.bind(chrome.tabs)
         const fake = [{ id: 990001, windowId: -1, index: 0, url: tab.url, title: tab.title, active: true, highlighted: true }]
         Object.defineProperty(chrome.tabs, 'query', { configurable: true, writable: true, value: async (q) => (q && (q.active || q.highlighted) ? fake : real(q)) })
@@ -3009,9 +3934,10 @@ try {
               reject(new DOMException('The operation was aborted.', 'AbortError'))
             })
           })
+          if (refuse) return new Response(JSON.stringify({ ok: false, reason: refuse }), { status: 503, headers: { 'Content-Type': 'application/json' } })
           return new Response(JSON.stringify({ ok: true, stack: body.stacks.indexOf('File test › Docs') }), { status: 200, headers: { 'Content-Type': 'application/json' } })
         }
-      }, tab, delay)
+      }, tab, delay, refuse)
       await pop.goto(NTP.replace('newtab.html', 'popup.html'), { waitUntil: 'load' })
       await pop.bringToFront()
       return pop
@@ -3128,6 +4054,25 @@ try {
     check('AI pick: a slow answer leaves the local match', s3?.reason === 'site' && s3.id === made.recipes && !s3.asking, JSON.stringify(s3))
     await p3.close().catch(() => {})
 
+    // 0.9.16: a file on this computer never goes to the server (its address holds the user name and the
+    // folders), and a moment when Polar can't be asked doesn't hide the setting for a day.
+    const p4 = await openPopup({ url: 'file:///C:/Users/someone/Taxes%202026/report.pdf', title: 'Report' })
+    await until(p4, () => !!document.querySelector('input[type=text]'))
+    await sleep(1200)
+    const sent4 = await p4.evaluate(() => window.__fileCalls)
+    check('AI pick: a file on this computer is never sent', sent4.length === 0, JSON.stringify(sent4))
+    await p4.close().catch(() => {})
+    const busy = async (reason) => {
+      await control.evaluate(() => chrome.storage.local.remove('aiFileReady'))
+      const p = await openPopup({ url: 'https://www.filetest-recipes.example/busy', title: 'Busy' }, 0, reason)
+      for (let t = 0; t < 4000 && !(await p.evaluate(() => window.__fileCalls.length)); t += 150) await sleep(150)
+      await sleep(400)
+      await p.close().catch(() => {})
+      return control.evaluate(async () => (await chrome.storage.local.get('aiFileReady')).aiFileReady?.ready ?? null)
+    }
+    const ready = [await busy('license-check'), await busy('not-ready')]
+    check('AI pick: only "switched off at the server" hides the setting', JSON.stringify(ready) === '[null,false]', JSON.stringify(ready))
+
     // Back to no key: every board tab takes Pro off (deactivate stubbed), then the real fetch returns.
     await control.evaluate(() => chrome.storage.sync.remove(['proKey', 'proSub', 'aiFile']))
     await sleep(1500)
@@ -3152,6 +4097,7 @@ try {
       }
       for (let d = 1; d <= 31; d++) await write(`stackboard-2026-01-${String(d).padStart(2, '0')}.json`, '{}')
       await write('notes.txt', 'keep')
+      await write('stackboard-2025-12-01-zz9z.json', 'keep') // another computer's, older than all of ours
       await write('stackboard-notes.json', 'keep')
       await new Promise((resolve, reject) => {
         const req = indexedDB.open('stackboard-backup', 1)
@@ -3178,14 +4124,16 @@ try {
     const readToday = (day) =>
       control.evaluate(async (day) => {
         const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('e2e-backup')
-        const f = await (await dir.getFileHandle(`stackboard-${day}.json`)).getFile()
+        const { backupId: id } = await chrome.storage.local.get('backupId')
+        const f = await (await dir.getFileHandle(`stackboard-${day}-${id}.json`)).getFile()
         const b = JSON.parse(await f.text())
         return { version: b.version, spaces: Array.isArray(b.spaces) ? b.spaces.length : -1, at: b.exportedAt, hasFileTest: (b.spaces || []).some((s) => s.name === 'File test') }
       }, day)
     const bk = await openNtp()
     await bk.bringToFront()
     let names = []
-    for (let t = 0; t < 15000 && !names.includes(`stackboard-${today}.json`); t += 300) {
+    const todays = (list) => list.find((n) => n.startsWith(`stackboard-${today}-`) && /-[a-z0-9]{4}\.json$/.test(n))
+    for (let t = 0; t < 15000 && !todays(names); t += 300) {
       names = await folder()
       await sleep(300)
     }
@@ -3196,12 +4144,12 @@ try {
       await sleep(200)
     }
     names = await folder()
-    const ours = names.filter((n) => /^stackboard-\d{4}-\d{2}-\d{2}\.json$/.test(n))
-    const first = names.includes(`stackboard-${today}.json`) ? await readToday(today) : null
+    const ours = names.filter((n) => /^stackboard-\d{4}-\d{2}-\d{2}\.json$/.test(n) || n === todays(names))
+    const first = todays(names) ? await readToday(today) : null
     check('folder backup: the daily snapshot also lands in the folder as an importable file', first?.version === 1 && first.spaces > 0 && first.hasFileTest, JSON.stringify(first))
     check(
       'folder backup: the newest 30 of our files stay, and nothing else in the folder is touched',
-      ours.length === 30 && !names.includes('stackboard-2026-01-01.json') && !names.includes('stackboard-2026-01-02.json') && names.includes('stackboard-2026-01-03.json') && names.includes('notes.txt') && names.includes('stackboard-notes.json'),
+      ours.length === 30 && !names.includes('stackboard-2026-01-01.json') && !names.includes('stackboard-2026-01-02.json') && names.includes('stackboard-2026-01-03.json') && names.includes('notes.txt') && names.includes('stackboard-notes.json') && names.includes('stackboard-2025-12-01-zz9z.json'),
       `${ours.length} ours: ${names.slice(0, 4).join(',')}…`,
     )
     await bk.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Settings').click())
@@ -3215,7 +4163,7 @@ try {
     check('folder backup: Back up now writes today\'s file again', toasted && again.at !== first?.at, JSON.stringify({ toasted, before: first?.at, after: again.at }))
     await bk.evaluate(() => document.querySelector('[data-backup-stop]')?.click())
     const stopped = await until(bk, () => !!document.querySelector('[data-backup-choose]'))
-    check('folder backup: Stop forgets the folder and keeps its files', stopped && (await folder()).includes(`stackboard-${today}.json`))
+    check('folder backup: Stop forgets the folder and keeps its files', stopped && !!todays(await folder()))
     await bk.close()
     await control.evaluate(async () => {
       await (await navigator.storage.getDirectory()).removeEntry('e2e-backup', { recursive: true })
@@ -3954,7 +4902,7 @@ try {
       refund: document.querySelector('[data-pro-refund]')?.innerText.trim() ?? null,
       above: !!document.querySelector('[data-pro-refund] + [data-pro-lifetime]'),
     }))
-    check('lifetime: a key whose plan has ended offers Renew Pro, with Pro for life under it', renew && st3.buttons.includes('Renew Pro') && st3.lifetime === 'Prefer to pay once? Get Pro for life for $19.', JSON.stringify(st3))
+    check('lifetime: a key whose plan has ended offers Renew Pro and Check again, with Pro for life under it', renew && st3.buttons.includes('Renew Pro') && st3.buttons.includes('Check again') && st3.lifetime === 'Prefer to pay once? Get Pro for life for $19.', JSON.stringify(st3))
     check('refund line: a key whose plan has ended shows it under Renew Pro, above Pro for life', renew && st3.refund === 'Checkout is by Polar: card, Apple Pay or Google Pay. Changed your mind? Full refund within 14 days.' && st3.above, JSON.stringify(st3))
     await k3.close()
 
@@ -4309,7 +5257,7 @@ try {
     }))
     check(
       'why not: The price thanks them, keeps the answer, offers Pro for life for $9.99 until 31 Dec, and waits for them',
-      thanks11 && JSON.stringify(got11) === JSON.stringify({ reason: 'price', note: '', plan: 'free', product: 'yearly', v: version }) && offered11 && s11.card && s11.line === "Here's a founding offer: Pro for life for $9.99 (usually $19), until 31 Dec." && s11.button === 'Get Pro for life for $9.99',
+      thanks11 && JSON.stringify(got11) === JSON.stringify({ reason: 'price', note: '', plan: 'free', product: 'yearly', v: version }) && offered11 && s11.card && s11.line === "Here's a founding offer: Pro for life for $9.99 (usually $19), until 31 Dec, Singapore time." && s11.button === 'Get Pro for life for $9.99',
       JSON.stringify({ thanks11, got11, s11 }),
     )
     await w11.screenshot({ path: path.join(SHOTS, '094-why-price-offer.png') })
@@ -4430,7 +5378,7 @@ try {
     const c1 = (await shown(n1)) ? await note(n1) : null
     check(
       'founding note: in December a free board gets "$2.99 a year ends on 31 Dec", its line and See Pro',
-      !!c1 && c1.window === 'december' && c1.title === '$2.99 a year ends on 31 Dec' && c1.text.includes('After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.') && c1.text.includes('See Pro'),
+      !!c1 && c1.window === 'december' && c1.title === '$2.99 a year ends on 31 Dec' && c1.text.includes('It ends at 23:59 Singapore time. After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.') && c1.text.includes('See Pro'),
       JSON.stringify(c1),
     )
     await n1.screenshot({ path: path.join(SHOTS, '095-founding-note.png') })
@@ -5551,7 +6499,7 @@ try {
     const KEY = 'SB-E2E-0000-SCHOOL'
     const SYNC = ['proTrial', 'proKey', 'proSub', 'proEarly', 'proEarlyTodo', 'aiFile', 'freeTidy']
     const LOCAL = ['proLicense', 'proCheckout', 'proStats', 'tidyReady', 'tidyNotice2', 'aiFileReady', 'whatsNew080', 'whatsNew090', 'stackboardOpenSpace', 'freeTidy']
-    const LS = ['stackable:managedOverride', 'stackable:opens', 'stackable:firstSeen', 'stackable:rating', 'stackable:stashes', 'stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090', 'stackable:trialEnding', 'stackable:trialEnded', 'stackable:proMoments', 'stackable:lastSpaceId', 'stackable:snapshotDay']
+    const LS = ['stackable:managedOverride', 'stackable:opens', 'stackable:firstSeen', 'stackable:rating', 'stackable:ratingShows', 'stackable:stashes', 'stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090', 'stackable:trialEnding', 'stackable:trialEnded', 'stackable:proMoments', 'stackable:lastSpaceId', 'stackable:snapshotDay']
     const was = await control.evaluate(async (s) => ({
       sync: await chrome.storage.sync.get(s.sync),
       local: await chrome.storage.local.get(s.local),
@@ -5671,7 +6619,7 @@ try {
       await chrome.storage.local.remove(['proLicense', 'proCheckout', 'tidyReady', 'tidyNotice2', 'aiFileReady', 'whatsNew080', 'stackboardOpenSpace', 'freeTidy'])
       await chrome.storage.sync.set({ proTrial: { startedAt: now - 12.5 * 86400000 }, proEarly: { from: 'e2e', at: now }, proEarlyTodo: { keep: false, at: now } })
       await chrome.storage.local.set({ whatsNew090: { from: '0.8.0', at: now } })
-      for (const k of ['stackable:whatsNew070', 'stackable:whatsNew090', 'stackable:trialEnding', 'stackable:trialEnded', 'stackable:proMoments', 'stackable:rating']) localStorage.removeItem(k)
+      for (const k of ['stackable:whatsNew070', 'stackable:whatsNew090', 'stackable:trialEnding', 'stackable:trialEnded', 'stackable:proMoments', 'stackable:rating', 'stackable:ratingShows']) localStorage.removeItem(k)
       localStorage.setItem('stackable:whatsNew080', '-1')
       localStorage.setItem('stackable:opens', '30')
       localStorage.setItem('stackable:firstSeen', String(now - 5 * 86400000))
@@ -5928,7 +6876,7 @@ try {
     }
     const SYNC = ['freeTidy', 'proTrial', 'proKey']
     const LOCAL = ['proLicense', 'proCheckout', 'freeTidy', 'tidyReady', 'tidyNotice2', 'appearance', 'policyLocks']
-    const LS = ['stackable:tidyCoach', 'stackable:tidyWin', 'stackable:rating', 'stackable:opens', 'stackable:firstSeen', 'stackable:lastSpaceId', 'stackable:managedOverride', 'stackable:managedDelayMs', 'stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090']
+    const LS = ['stackable:tidyCoach', 'stackable:tidyWin', 'stackable:rating', 'stackable:ratingShows', 'stackable:opens', 'stackable:firstSeen', 'stackable:lastSpaceId', 'stackable:managedOverride', 'stackable:managedDelayMs', 'stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090']
     const was = await control.evaluate(async (s) => ({
       sync: await chrome.storage.sync.get(s.sync),
       local: await chrome.storage.local.get(s.local),
@@ -6007,7 +6955,7 @@ try {
       // The license first, so no open page tries to free a computer for a key that never was.
       await chrome.storage.local.remove(['proLicense', 'proCheckout', 'freeTidy', 'tidyReady', 'tidyNotice2'])
       await chrome.storage.sync.remove(['freeTidy', 'proTrial', 'proKey'])
-      for (const k of ['stackable:tidyCoach', 'stackable:tidyWin', 'stackable:rating', 'stackable:lastSpaceId', 'stackable:managedOverride']) localStorage.removeItem(k)
+      for (const k of ['stackable:tidyCoach', 'stackable:tidyWin', 'stackable:rating', 'stackable:ratingShows', 'stackable:lastSpaceId', 'stackable:managedOverride']) localStorage.removeItem(k)
       // No corner card takes the corner first: the what's-new notes count as answered here.
       for (const k of ['stackable:whatsNew070', 'stackable:whatsNew080', 'stackable:whatsNew090']) localStorage.setItem(k, '-1')
       localStorage.setItem('stackable:opens', '2')
@@ -6239,6 +7187,7 @@ try {
     //    once its toast has gone, and not while the toast and its Undo are up.
     await control.evaluate(() => {
       localStorage.removeItem('stackable:rating')
+      localStorage.removeItem('stackable:ratingShows')
       localStorage.removeItem('stackable:tidyWin')
     })
     const sortHere = async (p) => {
@@ -6329,6 +7278,7 @@ try {
     await control.evaluate(() => {
       // The rating rule is met (30 new tabs over 5 days), so only the lock keeps the card away.
       localStorage.removeItem('stackable:rating')
+      localStorage.removeItem('stackable:ratingShows')
       localStorage.setItem('stackable:opens', '30')
       localStorage.setItem('stackable:firstSeen', String(Date.now() - 5 * 86400000))
     })
@@ -6640,6 +7590,25 @@ try {
     await page.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => b.textContent.includes('Undo'))?.click())
     const undone = await until(page, () => !!document.querySelector('[data-welcome="import"]'), null, 10000)
     check('arc: Undo takes the Arc spaces away again', undone && (await board()).length === 0, JSON.stringify(await board()))
+
+    // 0.9.16: one address the browser refuses stopped the copy there, and the welcome screen said nothing.
+    const oddFile = path.join(dir, 'odd', 'StorableSidebar.json')
+    fs.mkdirSync(path.dirname(oddFile), { recursive: true })
+    fs.writeFileSync(oddFile, fs.readFileSync(sidebarFile, 'utf8').replace('https://github.com/', 'https://%s.example/'))
+    await until(page, () => !!document.querySelector('[data-welcome="import"] [role=radio]'))
+    await page.evaluate(() => [...document.querySelectorAll('[data-welcome="import"] [role=radio]')].find((b) => b.textContent.trim() === 'From Arc')?.click())
+    await until(page, () => !!document.querySelector('[data-welcome="import"] [data-arc-file]'))
+    await (await page.$('[data-welcome="import"] [data-arc-file]')).uploadFile(oddFile)
+    await until(page, () => document.querySelectorAll('[data-arc-import] label').length === 2)
+    await page.evaluate(() => [...document.querySelectorAll('[data-arc-import] button')].find((b) => b.textContent.trim().startsWith('Copy'))?.click())
+    await until(page, () => (document.querySelector('.toast')?.textContent ?? '').includes('Copied'), null, 10000)
+    const odd = { toast: await page.evaluate(() => document.querySelector('.toast')?.innerText.replace(/\s+/g, ' ') ?? ''), text: JSON.stringify(await board()) }
+    check("arc: an address the browser refuses is passed over and counted; the rest of both spaces arrives", /8 links; your browser wouldn't save 1 more/.test(odd.toast) && odd.text.includes('Vercel') && odd.text.includes('Ars Technica') && !odd.text.includes('Our repo'), JSON.stringify(odd))
+    await page.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => b.textContent.includes('Undo'))?.click())
+    if (!(await until(page, () => !!document.querySelector('[data-welcome="import"]'), null, 10000)) || (await board()).length) {
+      await control.evaluate(async (root) => { for (const k of await chrome.bookmarks.getChildren(root)) await chrome.bookmarks.removeTree(k.id) }, held.root)
+      await until(page, () => !!document.querySelector('[data-welcome="import"]'), null, 10000)
+    }
 
     // With no Chrome bookmarks to copy (getTree shows only the Stackboard folder), Arc gets a section of
     // its own where "Bring in your bookmarks" would be.
@@ -8725,12 +9694,31 @@ try {
     // Undo after Use this board: the board empties and the reveal comes back.
     await emptyBoard()
     await control.evaluate(() => chrome.storage.local.set({ stackboardReveal: Date.now() }))
-    const r2 = await openNtp(() => !!document.querySelector('[data-reveal-stack]'))
+    let r2 = await openNtp(() => !!document.querySelector('[data-reveal-stack]'))
     await press(r2, '[data-reveal-actions]', 'Use this board')
     await until(r2, () => !!document.querySelector('[data-reveal-finish]'), null, 15000)
     await press(r2, '[data-reveal-finish]', 'Undo')
     const back = await until(r2, () => !!document.querySelector('[data-reveal-stack]') && !document.querySelector('[data-reveal-finish]'), null, 10000)
     check('reveal: Undo deletes the new board and opens the reveal again', back && !(await board()).some((s) => s.title === '🏠 Home'), JSON.stringify(await board()))
+
+    // 0.9.16: the same Undo once something was added to the new board. The sheet has no time limit.
+    await press(r2, '[data-reveal-actions]', 'Use this board')
+    await until(r2, () => !!document.querySelector('[data-reveal-finish]'), null, 15000)
+    await control.evaluate(async () => {
+      const [home] = (await chrome.bookmarks.search({ title: '🏠 Home' })).filter((n) => !n.url)
+      const st = await chrome.bookmarks.create({ parentId: home.id, title: 'Added since' })
+      await chrome.bookmarks.create({ parentId: st.id, title: 'Kept', url: 'https://kept.example/' })
+    })
+    await press(r2, '[data-reveal-finish]', 'Undo')
+    await until(r2, () => !document.querySelector('[data-reveal-finish]'), null, 10000)
+    await sleep(600)
+    const kept = await board()
+    const keptSaid = await r2.evaluate(() => document.querySelector('.toast')?.innerText.replace(/\s+/g, ' ') ?? '')
+    check('reveal: Undo leaves what was added to the new board since, and says so', JSON.stringify(kept.map((s) => [s.title, s.stacks.map((x) => x.title + ':' + x.urls.length)])) === JSON.stringify([['🏠 Home', ['Added since:1']]]) && /still here/.test(keptSaid), JSON.stringify({ kept, keptSaid }))
+    await r2.close()
+    await emptyBoard()
+    await control.evaluate(() => chrome.storage.local.set({ stackboardReveal: Date.now() }))
+    r2 = await openNtp(() => !!document.querySelector('[data-reveal-stack]'))
 
     // Start fresh: the welcome screen with packs and a blank space, no import list, nothing written, the reveal over.
     await press(r2, '[data-reveal-actions]', 'Start fresh')
@@ -8745,6 +9733,18 @@ try {
     check('reveal: Start fresh lands on the welcome with the starter packs and a blank space', fresh && freshSeen.packs > 0 && !freshSeen.importList && freshSeen.blank, JSON.stringify(freshSeen))
     check('reveal: Start fresh ends the reveal and writes nothing', freshMark === null && (await board()).length === 0, JSON.stringify({ freshMark, board: await board() }))
     await r2.close()
+
+    // 0.9.16: under a company's appearance lock the sheet offers no looks (Settings never did).
+    await control.evaluate(() => localStorage.setItem('stackable:managedOverride', JSON.stringify({ companyName: 'Contoso', lock: { appearance: true } })))
+    await control.evaluate(() => chrome.storage.local.set({ stackboardReveal: Date.now() }))
+    const rl = await openNtp(() => !!document.querySelector('[data-reveal-stack]'))
+    await press(rl, '[data-reveal-actions]', 'Use this board')
+    await until(rl, () => !!document.querySelector('[data-reveal-finish]'), null, 15000)
+    const lockedSheet = await rl.evaluate(() => ({ sheet: !!document.querySelector('[data-reveal-finish]'), looks: document.querySelectorAll('[data-reveal-look]').length }))
+    check("reveal: a company's appearance lock leaves the looks out of the sheet", lockedSheet.sheet && lockedSheet.looks === 0, JSON.stringify(lockedSheet))
+    await control.evaluate(() => localStorage.removeItem('stackable:managedOverride'))
+    await rl.close()
+    await emptyBoard()
 
     // The full list: the welcome screen, and the reveal is over on this computer.
     await control.evaluate(() => chrome.storage.local.set({ stackboardReveal: Date.now() }))

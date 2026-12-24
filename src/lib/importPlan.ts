@@ -39,6 +39,8 @@ export interface FolderNode {
   id: string
   title: string
   url?: string
+  /** Firefox: 'bookmark', 'folder' or 'separator' (a separator's url is "data:"). */
+  type?: string
   children?: FolderNode[]
 }
 
@@ -70,7 +72,8 @@ export function planFolder(
   const ownLinks = (node: FolderNode): PlannedLink[] => {
     const out: PlannedLink[] = []
     for (const child of node.children ?? []) {
-      if (!child.url) continue
+      // Folders are walked below; Firefox's separators are layout, not skipped links.
+      if (!child.url || child.type === 'separator') continue
       if (!isImportableUrl(child.url)) {
         skipped++
         continue
@@ -82,7 +85,7 @@ export function planFolder(
   }
 
   const subfolders = (node: FolderNode) =>
-    (node.children ?? []).filter((c) => !c.url && !opts.exclude?.has(c.id))
+    (node.children ?? []).filter((c) => !c.url && c.type !== 'separator' && !opts.exclude?.has(c.id))
 
   // A folder with its links and the folders inside it; null when nothing below it is a link.
   const plan = (node: FolderNode): PlannedFolder | null => {

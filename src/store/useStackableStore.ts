@@ -274,9 +274,12 @@ export const useStackableStore = create<StackableState>((set, get) => ({
     await get().refresh()
 
     const restore = async () => {
+      // A big space takes seconds to write back (0.9.16): say so, unless it's done before anyone could read it.
+      const slow = setTimeout(() => get().showToast({ verb: 'Restoring', title, detail, duration: 60_000 }), 400)
       try {
         const ids = new Map<string, string>()
         const newId = snapshot ? await restoreSnapshot(snapshot, ids) : null
+        clearTimeout(slow)
         await get().refresh()
         // Folders that were open come back open under their new ids (0.8.0), the ones inside too.
         const open = get().openFolders
@@ -287,8 +290,10 @@ export const useStackableStore = create<StackableState>((set, get) => ({
         if (newId && (kind === 'bookmark' || kind === 'folder')) get().flashItem(newId)
         get().showToast({ verb: 'Restored', title, detail, duration: NOTE_MS })
       } catch (err) {
+        clearTimeout(slow)
         console.error('Undo failed', err)
-        get().showToast({ verb: "Couldn't restore", title, duration: NOTE_MS * 2 })
+        // This page holds the only copy, so Undo stays on offer (0.9.16).
+        get().showToast({ verb: "Couldn't restore", title, duration: 30_000, undo: restore })
       }
     }
 

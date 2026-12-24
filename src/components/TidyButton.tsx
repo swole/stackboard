@@ -5,6 +5,7 @@ import { IS_EXTENSION } from '../lib/bookmarks'
 import { plural } from '../lib/importPlan'
 import { usePro } from '../lib/pro'
 import { acceptNotice, loadFreeTidy, loadReady, markFreeTidyUsed, noticeAccepted, requestTidy, useTidy } from '../lib/tidy'
+import { TIDY_FREE, TIDY_PAID, askConsent } from '../lib/dataConsent'
 import {
   FREE_TIDY_NOTE,
   TIDY_ERRORS,
@@ -28,6 +29,7 @@ import {
   type TidyLicense,
   type TidyRecord,
 } from '../lib/tidyPlan'
+import { holdTab } from '../lib/holdTab'
 import { useStackableStore } from '../store/useStackableStore'
 import { bumpStat } from '../lib/proStats'
 import { prefs } from '../lib/prefs'
@@ -81,7 +83,7 @@ export function TidyButton({ space }: { space: Space }) {
   const ready = useTidy((s) => s.ready)
   const loaded = useTidy((s) => s.loaded)
   const coached = useTidyCoach((s) => s.showing && s.spaceId === space.id)
-  const [step, setStep] = useState<'idle' | 'notice' | 'asking' | 'preview'>('idle')
+  const [step, setStep] = useState<'idle' | 'notice' | 'asking' | 'preview' | 'sorting'>('idle')
   const [run, setRun] = useState<Run | null>(null)
   /** How the run under way started: on the paid key, or as the free tidy. */
   const [mode, setMode] = useState<'paid' | 'free'>('paid')
@@ -136,28 +138,34 @@ export function TidyButton({ space }: { space: Space }) {
 
   const start = async () => {
     if (step !== 'idle' || !access) return
+    // Firefox asks for its OK first, while the click is being handled (dataConsent.ts), then the
+    // notice below explains what goes where. Chrome answers yes at once.
+    const consent = askConsent(access === 'free' ? TIDY_FREE : TIDY_PAID)
     // 0.9.6: Tidy pressed, from the coach mark or not: the mark has done its job on this page.
     dropTidyCoach()
     setMode(access)
+    if (!(await consent)) return fail('consent')
     if (await noticeAccepted()) await ask(access)
     else setStep('notice')
   }
 
   const apply = async (plan: PlannedStack[], input: TidyInput) => {
     const free = mode === 'free'
-    setStep('idle')
+    setStep('sorting')
     setRun(null)
     const api = chrome.bookmarks as unknown as BookmarksApi
     const rec: TidyRecord = { spaceId: space.id, children: [], stacks: [], renamed: [], created: [], removed: [] }
     try {
-      await runApply(api, space.id, plan, input, rec)
+      await holdTab(() => runApply(api, space.id, plan, input, rec))
     } catch (err) {
       // Put back whatever moved before the failure, then say what happened.
-      await runUndo(api, rec).catch(() => {})
+      await holdTab(() => runUndo(api, rec)).catch(() => {})
+      setStep('idle')
       await store().refresh()
       store().reportError(`tidy ${space.name}`, err)
       return
     }
+    setStep('idle')
     await store().refresh()
     void bumpStat('tidied') // 0.9.0: the trial-end recap
     // 0.9.6: a tidy that worked is a rating milestone, asked once its toast (and Undo) has gone.
@@ -173,7 +181,7 @@ export function TidyButton({ space }: { space: Space }) {
       undo: async () => {
         // Undone: not a happy moment after all, so no rating ask for it (first, before anything waits).
         prefs.clearTidyWin()
-        const remade = await runUndo(api, rec)
+        const remade = await holdTab(() => runUndo(api, rec))
         await store().refresh()
         // A folder Apply emptied comes back under a new id (0.8.0): open again if it was open.
         const open = store().openFolders
@@ -194,20 +202,20 @@ export function TidyButton({ space }: { space: Space }) {
 
   return (
     <>
-      {offered && (
+      {(offered || step === 'sorting') && (
         // 0.9.6: the wrapper anchors the coach mark under the button.
         <div className="relative flex">
           <button
             onClick={() => void start()}
-            disabled={step === 'asking'}
+            disabled={step === 'asking' || step === 'sorting'}
             data-tidy-button
             data-tidy-free={access === 'free' ? '' : undefined}
             data-tidy-coached={coached ? '' : undefined}
             title="Sort this space's links into stacks with AI"
             className="flex items-center gap-1.5 rounded-md border border-line bg-card px-2.5 py-1.5 text-sm text-fg hover:border-line-strong hover:bg-hover disabled:opacity-60"
           >
-            <WandSparkles className={`h-3.5 w-3.5 ${step === 'asking' ? 'animate-pulse' : ''}`} />
-            {step === 'asking' ? 'Tidying…' : TIDY_LABEL[access === 'free' ? 'free' : 'paid']}
+            <WandSparkles className={`h-3.5 w-3.5 ${step === 'asking' || step === 'sorting' ? 'animate-pulse' : ''}`} />
+            {step === 'asking' ? 'Tidying…' : step === 'sorting' ? 'Sorting…' : TIDY_LABEL[access === 'free' ? 'free' : 'paid']}
           </button>
           {/* Keyed by space: the header's button stays mounted across spaces, the mark must not. */}
           {step === 'idle' && access && <TidyCoach key={space.id} space={space} access={access} onSort={() => void start()} />}

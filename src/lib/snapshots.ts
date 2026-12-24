@@ -1,9 +1,6 @@
-import { IS_EXTENSION, createTodoStack, ensureRoot, exportBackup } from './bookmarks'
+import { IS_EXTENSION, addBackupSpace, ensureRoot, exportBackup } from './bookmarks'
 import { buildSpaceTitle } from './icon'
-import { newTodoId, parseList } from './todoPlan'
-import { dueFromBackup } from './duePlan'
-import { saveList } from './todos'
-import { writeBackupStack, writeStackColor, type CreateApi } from './folderPlan'
+import type { LeftOut } from './folderPlan'
 import { bumpStat } from './proStats'
 import { backupToday } from './backupFolder'
 import {
@@ -144,47 +141,28 @@ export async function listSnapshots(): Promise<Snapshot[]> {
   return sortSnapshots(all.map(parseSnapshot).filter((s): s is Snapshot => !!s))
 }
 
-/** Creates one space from a snapshot at the end of the board, under its dated name. Returns its id. */
-async function addSpaceCopy(rootId: string, space: BackupSpace, day: string): Promise<string> {
-  const spaceNode = await chrome.bookmarks.create({
-    parentId: rootId,
-    title: buildSpaceTitle(space.emoji, restoredName(space.name, day)),
-  })
-  for (const stack of space.stacks ?? []) {
-    if (Array.isArray(stack.todo)) {
-      // A new list id, so the copy and any list still on the board never share items.
-      const id = newTodoId()
-      const folderId = await createTodoStack(spaceNode.id, stack.name, id)
-      await writeStackColor(chrome.bookmarks as unknown as CreateApi, folderId, stack.color)
-      const now = Date.now()
-      const items = stack.todo.map((it, i) => ({ id: newTodoId(), text: String(it?.text ?? ''), done: it?.done === true, at: now + i, ...dueFromBackup(it) }))
-      try {
-        await saveList(id, parseList({ items }))
-      } catch (err) {
-        // Chrome's sync quota is full: the stack comes back, its items don't.
-        console.warn('Stackboard: restored to-do items did not fit', err)
-      }
-      continue
-    }
-    // The stack, its links and its folders, nested (0.8.0). A link Chrome refuses is skipped.
-    await writeBackupStack(chrome.bookmarks as unknown as CreateApi, spaceNode.id, stack, (url, err) =>
-      console.warn('Stackboard: skipped a link Chrome would not save', url, err),
-    )
-  }
-  return spaceNode.id
-}
-
-/** Adds one space from the snapshot back as a dated copy. Returns the new space id. */
-export async function restoreSpace(snapshot: Snapshot, index: number): Promise<string> {
+/** Adds one space from the snapshot back as a dated copy. Returns the new space id, and what was left out. */
+export async function restoreSpace(snapshot: Snapshot, index: number): Promise<Restored> {
   const space = snapshot.backup.spaces[index]
   if (!space) throw new Error('That space is not in this snapshot')
-  return addSpaceCopy(await ensureRoot(), space, snapshot.day)
+  return restoreSpaces(snapshot, [space])
 }
 
-/** Adds every space from the snapshot back as dated copies, in order. Returns the new space ids. */
-export async function restoreAll(snapshot: Snapshot): Promise<string[]> {
+/** Adds every space from the snapshot back as dated copies, in order. */
+export function restoreAll(snapshot: Snapshot): Promise<Restored> {
+  return restoreSpaces(snapshot, snapshot.backup.spaces)
+}
+
+export interface Restored {
+  /** The new space ids. */
+  ids: string[]
+  left: LeftOut
+}
+
+/** Each space goes at the end of the board under its dated name. */
+async function restoreSpaces(snapshot: Snapshot, spaces: BackupSpace[]): Promise<Restored> {
   const rootId = await ensureRoot()
-  const ids: string[] = []
-  for (const space of snapshot.backup.spaces) ids.push(await addSpaceCopy(rootId, space, snapshot.day))
-  return ids
+  const out: Restored = { ids: [], left: { links: 0, lists: 0 } }
+  for (const s of spaces) out.ids.push(await addBackupSpace(rootId, s, buildSpaceTitle(s.emoji, restoredName(s.name, snapshot.day)), out.left))
+  return out
 }

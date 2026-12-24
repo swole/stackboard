@@ -10,7 +10,7 @@ export default defineManifest({
   default_locale: 'en',
   name: '__MSG_extName__',
   short_name: '__MSG_extShortName__',
-  version: '0.9.15',
+  version: '0.9.16',
   description: '__MSG_extDescription__',
   chrome_url_overrides: {
     newtab: 'newtab.html',
@@ -50,10 +50,4 @@ export default defineManifest({
     48: 'icons/48.png',
     128: 'icons/128.png',
   },
-  web_accessible_resources: [
-    {
-      resources: ['_favicon/*'],
-      matches: ['<all_urls>'],
-    },
-  ],
 })

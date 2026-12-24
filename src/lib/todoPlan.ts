@@ -216,11 +216,29 @@ export function restoreItem(list: TodoList, item: TodoItem, index: number): Todo
   return { ...list, items }
 }
 
+/**
+ * Drags an open item to where another open item of the same list sits: past it when moving down,
+ * before it when moving up. Only the open items change places; a done item keeps its place in the
+ * stored order, so un-ticking it still puts it back where it was. Both are found by id in the list
+ * as it is now, so a move made on an older copy never brings back or drops an item. The same list
+ * comes back when there is nothing to move.
+ */
+export function moveItem(list: TodoList, id: string, overId: string): TodoList {
+  const open = list.items.filter((it) => !it.done)
+  const from = open.findIndex((it) => it.id === id)
+  const to = open.findIndex((it) => it.id === overId)
+  if (from < 0 || to < 0 || from === to) return list
+  const [item] = open.splice(from, 1)
+  open.splice(to, 0, item)
+  let next = 0
+  return { ...list, items: list.items.map((it) => (it.done ? it : open[next++])) }
+}
+
 export function clearDone(list: TodoList): TodoList {
   return { ...list, items: list.items.filter((it) => !it.done) }
 }
 
-/** Open items first, then done ones, each in the order they were added. */
+/** Open items first, then done ones, each in list order (as added, or as dragged since 0.9.16). */
 export function ordered(items: TodoItem[]): TodoItem[] {
   return [...items.filter((it) => !it.done), ...items.filter((it) => it.done)]
 }

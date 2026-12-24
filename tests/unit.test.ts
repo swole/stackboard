@@ -1,12 +1,13 @@
 import { displayTitle, splitTitle } from '../src/lib/title'
+import { raceTests } from './raceTests'
 import { urlKey, buildIndex, findOpenTab, sameIndex } from '../src/lib/openTabs'
-import { parseBookmarkTitle } from '../src/lib/icon'
+import { parseBookmarkTitle, parseSpaceTitle } from '../src/lib/icon'
 import { monogram } from '../src/lib/favicon'
 import { planFolder, isImportableUrl, countPlanned, type FolderNode } from '../src/lib/importPlan'
-import { installedAt, shouldAskForRating } from '../src/lib/onboarding'
+import { installedAt, ratingAnswered, shouldAskForRating } from '../src/lib/onboarding'
 import { STARTER_PACKS } from '../src/lib/starterPacks'
 import { batchFlags } from '../src/lib/fresh'
-import { bankruptcyStackTitle, certificateText, planSelected, planStash, staysNote } from '../src/lib/stashPlan'
+import { bankruptcyStackTitle, bankruptcyWindows, certificateText, planSelected, planStash, staysNote } from '../src/lib/stashPlan'
 import { ARCHIVE_AFTER, archiveStackTitle, archivedNote, isIdle, parseArchiveAfter, planArchive } from '../src/lib/archivePlan'
 import { tracksTabs } from '../src/lib/tabSeen'
 import { WHATS_NEW_SHOWS, pickWhatsNew, proNoteText, showProLine, stillPending, whatsNew080 } from '../src/lib/whatsNewPlan'
@@ -81,6 +82,7 @@ import {
   editItem,
   emptyList,
   listBytes,
+  moveItem,
   newTodoId,
   ordered,
   parseList,
@@ -118,7 +120,7 @@ import {
   stepDue,
   unrollItem,
 } from '../src/lib/duePlan'
-import { glyphOf } from '../src/lib/favicon'
+import { fewAtOnce, glyphOf } from '../src/lib/favicon'
 import {
   CHECKOUT,
   FOUNDING_ENDS,
@@ -137,6 +139,7 @@ import {
   hasPro,
   isEarlyUser,
   maskKey,
+  keepsHeldKey,
   needsCheck,
   priceLabel,
   proState,
@@ -327,6 +330,13 @@ eq('importable: javascript', isImportableUrl('javascript:void(0)'), false)
 eq('importable: file', isImportableUrl('file:///C:/x.html'), false)
 eq('importable: bare scheme', isImportableUrl('https://'), false)
 
+// 0.9.16: with Stackboard allowed in Incognito, a private window's tabs were saved into synced bookmarks and closed
+eq(
+  'bankruptcy: the window in front first, and private windows left alone',
+  bankruptcyWindows([{ id: 1, incognito: false }, { id: 2, incognito: true }, { incognito: false }, { id: 4, incognito: false }], 4).map((w) => w.id),
+  [4, 1],
+)
+
 // one-time rating ask (0.4.0; sooner, with happy moments, in 0.4.1)
 const DAY = 86400000
 const now = 1_800_000_000_000
@@ -337,6 +347,9 @@ eq('rating: a happy moment asks from 15 tabs', shouldAskForRating({ ...ask, open
 eq('rating: not before 15 tabs, even after a win', shouldAskForRating({ ...ask, opens: 14, trigger: 'win' }), false)
 eq('rating: not before 3 days', shouldAskForRating({ ...ask, firstSeen: now - 2 * DAY, trigger: 'win' }), false)
 eq('rating: never twice', shouldAskForRating({ ...ask, answered: true }), false)
+// 0.9.16: left unanswered it used to come back on every new tab for good
+eq('rating: an ask nobody answers stops after three new tabs', [0, 1, 2, 3, 9].map((shows) => ratingAnswered(null, shows)), [false, false, false, true, true])
+eq('rating: an answer retires it at once', [ratingAnswered('rated', 0), ratingAnswered('dismissed', 1)], [true, true])
 eq('rating: not on an empty board', shouldAskForRating({ ...ask, links: 0 }), false)
 // 0.5.3: a milestone (saved certificate, third stash) asks after one day at any tab count
 const ms = { ...ask, opens: 1, firstSeen: now - 1 * DAY, trigger: 'milestone' as const }
@@ -583,6 +596,24 @@ eq('uninstall: odd versions stay encoded and short', [uninstallUrl('1.2.3 beta&x
   eq('todo: undo twice does not duplicate', restoreItem(restoreItem(r, removed, 0), removed, 0).items.length, 2)
   eq('todo: clearDone keeps open items', clearDone(l).items.map((i) => i.id), ['a2'])
 
+  // Drag to reorder (0.9.16): open items trade places in the array, done ones keep theirs.
+  const mk = (id: string, done = false, more: Partial<TodoList['items'][number]> = {}) => ({ id, text: id, done, at: 1, ...more })
+  const ids = (x: TodoList) => x.items.map((i) => i.id).join(' ')
+  const five: TodoList = { v: 1, items: [mk('a'), mk('x', true), mk('b', false, { d: '2027-01-31', r: 'm', md: 31 }), mk('c'), mk('d')] }
+  eq('todo move: down lands after the item it was dropped on', ids(moveItem(five, 'a', 'c')), 'b x c a d')
+  eq('todo move: up lands before the item it was dropped on', ids(moveItem(five, 'd', 'b')), 'a x d b c')
+  eq('todo move: to the end and back is the original order', ids(moveItem(moveItem(five, 'a', 'd'), 'a', 'b')), ids(five))
+  eq('todo move: the shown order is the open items as dragged, then the done ones', ordered(moveItem(five, 'a', 'd').items).map((i) => i.id), ['b', 'c', 'd', 'a', 'x'])
+  eq('todo move: an item keeps its date, repeat and month day', moveItem(five, 'b', 'd').items.find((i) => i.id === 'b'), five.items[2])
+  eq('todo move: the due days saved apart are the same after a move', splitDue(moveItem(five, 'b', 'd')).due, splitDue(five).due)
+  eq('todo move: nothing is added, lost or longer', [moveItem(five, 'a', 'd').items.length, listBytes('todo:k', moveItem(five, 'a', 'd'))], [5, listBytes('todo:k', five)])
+  eq('todo move: the list passed in is left alone', ids(five), 'a x b c d')
+  // The same list back means updateList writes nothing.
+  eq('todo move: onto itself, a done item, or an item that is gone changes nothing',
+    [moveItem(five, 'a', 'a'), moveItem(five, 'a', 'x'), moveItem(five, 'x', 'a'), moveItem(five, 'a', 'gone'), moveItem(five, 'gone', 'a')].every((x) => x === five), true)
+  eq('todo move: un-ticking after a move puts the item back in its old place', ordered(toggleItem(moveItem(five, 'a', 'd'), 'x').items).map((i) => i.id), ['b', 'x', 'c', 'd', 'a'])
+  eq('todo move: orphan mark and unknown item fields ride along', moveItem(parseList({ orphanSince: 9, items: [{ ...mk('a'), later: 1 }, mk('b')] }), 'a', 'b'), parseList({ orphanSince: 9, items: [mk('b'), { ...mk('a'), later: 1 }] }))
+
   let full: TodoList = emptyList()
   for (let i = 0; i < TODO_MAX_ITEMS; i++) full = addItem(full, `task ${i}`, i, `id${i}xxxxxx`)
   let threw = false
@@ -695,6 +726,29 @@ eq('uninstall: odd versions stay encoded and short', [uninstallUrl('1.2.3 beta&x
   eq('pro: no check within three days', needsCheck({ ...good, checkedAt: now - RECHECK_MS + 1 }, now), false)
   eq('pro: check again after three days', needsCheck({ ...good, checkedAt: now - RECHECK_MS }, now), true)
   eq('pro: no key, no check', needsCheck(null, now), false)
+  // 0.9.16: a renewal that failed and then went through: the key is good again at Polar
+  eq('pro: a key that is not good is checked again after a day', [needsCheck({ ...good, status: 'revoked', checkedAt: now - DAY + 1 }, now), needsCheck({ ...good, status: 'revoked', checkedAt: now - DAY }, now)], [false, true])
+  // 0.9.16: the thanks page's key takes over, as it always did, unless it is known to be another
+  // purchase that adds nothing here: a gift from someone with Pro for life, or somebody else's plan.
+  const mine = { ...good, key: 'SB-MINE', status: 'granted' as const }
+  const start = (d: number) => ({ startedAt: now - d * DAY })
+  const yearly = { at: now, amount: 299, interval: 'year', ...start(40) }
+  const life = { at: now, amount: 1900, lifetime: true, ...start(0) }
+  const keeps = (x: Partial<Parameters<typeof keepsHeldKey>[0]>) => keepsHeldKey({ held: mine, synced: 'SB-MINE', plan: yearly, key: 'SB-NEW', sub: null, now, ...x })
+  eq("pro hand-off: with Pro for life here, any other key stays out", [keeps({ plan: life, sub: yearly }), keeps({ plan: life, sub: { ...life, ...start(1) } }), keeps({ plan: life })], [true, true, true])
+  eq("pro hand-off: with a yearly plan here, somebody else's yearly plan stays out", keeps({ sub: { ...yearly, ...start(3) } }), true)
+  eq('pro hand-off: a yearly plan whose period is over makes way for a new one', [keeps({ plan: { ...yearly, periodEnd: now - 1 }, sub: { ...yearly, ...start(0) } }), keeps({ plan: { ...yearly, periodEnd: now + DAY }, sub: { ...yearly, ...start(0) } })], [false, true])
+  // The page names the running yearly plan first, so that is what comes along with the new key for life.
+  eq('pro hand-off: Pro for life takes over while the yearly plan still runs, however the page names it', [keeps({ sub: yearly }), keeps({ sub: life }), keeps({ sub: null }), keeps({ plan: null, sub: yearly }), keeps({ plan: null, sub: life })], [false, false, false, false, false])
+  eq('pro hand-off: the same key and a key that ended make way', [keeps({ plan: life, key: 'SB-MINE' }), keeps({ plan: life, held: { ...mine, status: 'revoked' } }), keeps({ plan: life, held: undefined, synced: null })], [false, false, false])
+  // The key was removed, or changed, on another computer while no board was open here.
+  eq('pro hand-off: what counts is the key in sync, or one that never fitted there', [
+    keeps({ plan: life, synced: null }),
+    keeps({ plan: life, synced: null, held: { ...mine, localOnly: true } }),
+    keeps({ plan: life, synced: 'SB-ELSEWHERE' }),
+    keeps({ plan: life, synced: 'SB-ELSEWHERE', held: { ...mine, status: 'revoked' } }),
+    keeps({ plan: life, synced: 'SB-NEW' }),
+  ], [false, true, true, true, false])
 
   eq('pro: versions compare numerically', [compareVersions('0.6.1', '0.7.0'), compareVersions('0.10.0', '0.9.9'), compareVersions('0.7', '0.7.0'), compareVersions('1.0.0', '0.7.0')], [-1, 1, 0, 1])
   eq('pro: an update from 0.6.1 is early', isEarlyUser({ updatedFrom: '0.6.1' }), true)
@@ -1094,6 +1148,7 @@ import {
   tidyBody,
   tidyInput,
   type BookmarksApi,
+  type TidyRecord,
 } from '../src/lib/tidyPlan'
 import type { Space } from '../src/lib/types'
 {
@@ -1620,8 +1675,8 @@ import { ACTIONS, COMMAND_CAPS, commandItems, nameScore, stepIndex, type Command
 }
 
 import type { StackableTree as SaveTree } from '../src/lib/types'
-import { fileBody, fileTargets, readPick, siteOf as fileSiteOf, suggestStack, words as titleWords } from '../src/lib/filePlan'
-import { BACKUP_KEEP, backupFileName, backupsToPrune, lastBackupText } from '../src/lib/backupPlan'
+import { canAskAi, fileBody, fileTargets, readPick, siteOf as fileSiteOf, suggestStack, words as titleWords } from '../src/lib/filePlan'
+import { BACKUP_KEEP, backupFileName, backupsToPrune, lastBackupText, parseBackupId } from '../src/lib/backupPlan'
 
 // ---------- 0.9.0: suggested stack when saving, backup to a folder ----------
 {
@@ -1669,14 +1724,21 @@ import { BACKUP_KEEP, backupFileName, backupsToPrune, lastBackupText } from '../
   eq('file: a tie goes to the first stack on the board', suggestStack(tie, { url: 'https://site.example/3', title: 'x' })?.stackId, 'a')
   const targets = fileTargets(tree)
   eq('file: the AI answer is a stack from the list it was sent', [readPick({ ok: true, stack: 2 }, targets)?.stackId, readPick({ ok: true, stack: 2 }, targets)?.reason], ['k1', 'ai'])
+  // 0.9.16: a file's address holds the user name and the folders, and the server refuses it anyway
+  eq('file: only web pages are ever asked about', ['https://a.example/x', 'HTTP://a.example/', 'file:///C:/Users/me/tax.pdf', 'ftp://a.example/', 'chrome://version/', ''].map(canAskAi), [true, true, false, false, false, false])
   eq('file: no pick, out of range or not a number reads as none', [readPick({ stack: null }, targets), readPick({ stack: -1 }, targets), readPick({ stack: 5 }, targets), readPick({ stack: '1' }, targets), readPick(null, targets)], [null, null, null, null, null])
   const body = fileBody({ url: `https://a.example/${'x'.repeat(3000)}`, title: 't'.repeat(400) }, targets, { key: 'SB-1', activationId: 'a1' })
   eq('file: the request carries the page, the stack paths and the key, trimmed', [body.page.title.length, body.page.url.length, body.stacks.length, body.stacks[0], body.license.key], [300, 2000, 5, 'Work › Docs', 'SB-1'])
 
-  eq('backup: one file a day, named by the day', [backupFileName('2026-11-03'), BACKUP_KEEP], ['stackboard-2026-11-03.json', 30])
-  const days = Array.from({ length: 32 }, (_, i) => backupFileName(`2026-10-${String(i + 1).padStart(2, '0')}`.replace('2026-10-32', '2026-11-01')))
+  eq('backup: one file a day, named by the day', [backupFileName('2026-11-03', 'k3x9'), BACKUP_KEEP], ['stackboard-2026-11-03-k3x9.json', 30])
+  const days = Array.from({ length: 32 }, (_, i) => `stackboard-${`2026-10-${String(i + 1).padStart(2, '0')}`.replace('2026-10-32', '2026-11-01')}.json`)
   const names = [...days, 'notes.txt', 'stackboard-notes.json', 'stackboard-2026-1-1.json', 'Stackboard-2026-01-01.json']
-  eq('backup: only our own files past the newest 30 go, oldest first out', backupsToPrune(names), ['stackboard-2026-10-02.json', 'stackboard-2026-10-01.json'])
+  eq('backup: only our own files past the newest 30 go, oldest first out', backupsToPrune(names, 'k3x9'), ['stackboard-2026-10-02.json', 'stackboard-2026-10-01.json'])
+  // 0.9.16: two computers saving to one cloud folder wrote over each other's file of the day.
+  const mine = Array.from({ length: 31 }, (_, i) => backupFileName(`2026-12-${String(i + 1).padStart(2, '0')}`, 'k3x9'))
+  const theirs = Array.from({ length: 31 }, (_, i) => backupFileName(`2026-12-${String(i + 1).padStart(2, '0')}`, 'b7qq'))
+  eq("backup: another computer's files are its own to prune, and the old undated-by-computer ones age out", backupsToPrune([...theirs, ...mine, 'stackboard-2026-11-30.json'], 'k3x9'), ['stackboard-2026-12-01-k3x9.json', 'stackboard-2026-11-30.json'])
+  eq('backup: the id kept for this computer, or none', [parseBackupId('k3x9'), parseBackupId('K3X9'), parseBackupId('../x'), parseBackupId(undefined)], ['k3x9', null, null, null])
   eq('backup: nothing goes while there are 30 or fewer', backupsToPrune(days.slice(0, 30)), [])
   eq('backup: the last backup line', [lastBackupText(null, '2026-11-03'), lastBackupText({ day: '2026-11-03' }, '2026-11-03'), lastBackupText({ day: '2026-11-02' }, '2026-11-03')], ['No backup yet', 'Last backup: today', 'Last backup: 2 Nov'])
 }
@@ -1866,8 +1928,12 @@ import { MOMENT_SHOWS, TRIAL_CARD_SHOWS, TRIAL_ENDED_WINDOW_MS, claimable, daysU
 import {
   OPEN_FOLDERS_MAX,
   allLinks,
+  backupSpaces,
   backupStack,
   contentsLabel,
+  hiddenLinks,
+  hiddenLists,
+  leftOutNote,
   holderOf,
   locate,
   mapTree,
@@ -1931,7 +1997,7 @@ import { carriesFolderLinks } from '../src/lib/sharePlan'
   eq('nested: locate a deep folder with its path', (() => { const p = locate(tree, 'kyoto'); return [p?.space.name, p?.stack.title, p?.path.map((f) => f.title)] })(), ['Work', 'Japan', ['Food', 'Kyoto']])
   eq('nested: locate a stack, and nothing for unknown ids', [locate(tree, 'japan')?.path, locate(tree, 'nope'), locate(null, 'japan')], [[], null, null])
   eq('nested: the holder of a link, at any depth', [holderOf(tree, 'nishiki')?.container.id, holderOf(tree, 'jr')?.container.id, holderOf(tree, 'stray')], ['kyoto', 'japan', null])
-  eq('nested: what a delete takes with it', [contentsLabel(japan), contentsLabel(food), contentsLabel(tree.spaces[1].stacks[0])], ['3 folders, 6 links', '1 folder, 3 links', '1 link'])
+  eq('nested: what a delete takes with it', [contentsLabel(japan), contentsLabel(food), contentsLabel(tree.spaces[1].stacks[0])], ['3 folders, 6 links, 1 to-do list', '1 folder, 3 links, 1 to-do list', '1 link'])
 
   // Chrome's move index counts folders: Japan is [JR 0, untitled 1, Empty 2, Food 3, Late 4].
   const [jr, untitled, late] = japan.bookmarks
@@ -1962,6 +2028,68 @@ import { carriesFolderLinks } from '../src/lib/sharePlan'
     eq('reorder: A dropped on C lands after C, past the loose link', moveIndex(A, 0, C, 2, true), 4)
     eq('reorder: C dropped on B lands at B', moveIndex(C, 2, B, 1, true), 2)
     eq('reorder: the first space dropped on the second passes the loose root link', moveIndex(lt.spaces[0], 0, lt.spaces[1], 1, true), 3)
+  }
+
+  // 0.9.16: what the board doesn't show is still counted before a delete, and still goes into a backup.
+  {
+    const looseSpace = fd('lsp', 0, '📖 Reading', [
+      ln('l0', 0, 'Article 0', 'https://read.example/0'),
+      ln('l1', 1, 'Article 1', 'https://read.example/1'),
+      fd('td', 2, 'This week', [ln('tm', 0, 'Stackboard to-do list', `${MARK}aaaaaaaaaaaaaaaa`), ln('tk', 1, 'Kept with the list', 'https://kept.example/'), fd('tf', 2, 'Papers', [ln('tp', 0, 'Paper', 'https://paper.example/')])]),
+      fd('docs', 3, 'Docs', [ln('d0', 0, 'Doc', 'https://doc.example/'), fd('nl', 1, 'Nested list', [ln('nm', 0, 'Stackboard to-do list', `${MARK}bbbbbbbbbbbbbbbb`)])]),
+    ])
+    const ht = mapTree(fd('hr', 0, 'Stackboard', [looseSpace, ln('rl', 1, 'Root link', 'https://root.example/'), fd('tidy', 2, '🏠 Home', [fd('hs', 0, 'Links', [ln('hl', 0, 'Home', 'https://home.example/')])])]))
+    eq('hidden: a space knows how many of its links the board leaves out', ht.spaces.map(hiddenLinks), [4, 0])
+    eq('hidden: the board itself is as before', [ht.spaces[0].stacks.map((s) => [s.title, s.bookmarks.length, (s.folders ?? []).length]), 'hidden' in ht.spaces[1]], [[['This week', 0, 0], ['Docs', 1, 1]], false])
+    const items = new Map([['aaaaaaaaaaaaaaaa', [{ text: 'Pay rent', done: false }]], ['bbbbbbbbbbbbbbbb', [{ text: 'Call mum', done: true }]]])
+    const bs = backupSpaces(ht, items)
+    eq('backup: links outside a stack, a list\'s own links and a list inside a stack all go in', bs, [
+      { emoji: '📖', name: 'Reading', stacks: [
+        { name: 'This week', bookmarks: [{ title: 'Kept with the list', url: 'https://kept.example/' }], folders: [{ name: 'Papers', bookmarks: [{ title: 'Paper', url: 'https://paper.example/' }] }], todo: [{ text: 'Pay rent', done: false }] },
+        { name: 'Docs', bookmarks: [{ title: 'Doc', url: 'https://doc.example/' }], folders: [{ name: 'Nested list', bookmarks: [], todo: [{ text: 'Call mum', done: true }] }] },
+        { name: 'Links outside a stack', bookmarks: [{ title: 'Article 0', url: 'https://read.example/0' }, { title: 'Article 1', url: 'https://read.example/1' }] },
+      ] },
+      { emoji: '🏠', name: 'Home', stacks: [{ name: 'Links', bookmarks: [{ title: 'Home', url: 'https://home.example/' }] }] },
+      { emoji: '🔖', name: 'Links outside a space', stacks: [{ name: 'Links', bookmarks: [{ title: 'Root link', url: 'https://root.example/' }] }] },
+    ])
+    eq('backup: the counts take them in', countBackup({ version: 1, exportedAt: '', spaces: bs }), { spaces: 3, stacks: 5, links: 7, lists: 2, items: 2 })
+    // Links and lists put anywhere at all, 300 boards of them: a backup holds every one, and the counts
+    // before a delete miss none (R1A-1: a list's folder moved up beside the spaces was in no backup).
+    {
+      let seed = 20261223
+      const roll = (n: number) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % 65536 % n
+      let made = 0
+      const grow = (depth: number): TreeNode[] =>
+        Array.from({ length: roll(depth === 0 ? 6 : 5) }, (_, i) => {
+          const id = `r${made++}`
+          const kind = roll(10)
+          if (kind < 3) return ln(id, i, 'Stackboard to-do list', MARK + id.padStart(16, '0'))
+          if (kind < 6 || depth > 4) return ln(id, i, id, `https://${id}.example/`)
+          return fd(id, i, id, grow(depth + 1))
+        })
+      const under = (n: TreeNode, want: (url: string) => boolean): string[] => (n.children ?? []).flatMap((c) => (c.url ? (want(c.url) ? [c.url] : []) : under(c, want)))
+      const isList = (u: string) => u.startsWith(MARK)
+      const lost: string[] = []
+      for (let run = 0; run < 300; run++) {
+        const root = fd('root', 0, 'Stackboard', grow(0))
+        const t = mapTree(root)
+        const text = JSON.stringify(backupSpaces(t, new Map(t.todoIds!.map((id) => [id, [{ text: `item of ${id}`, done: false }]]))))
+        for (const u of under(root, () => true)) if (!text.includes(isList(u) ? `"item of ${u.slice(MARK.length)}"` : `"${u}"`)) lost.push(`${run}: ${u}`)
+        for (const s of t.spaces) {
+          const node = root.children!.find((c) => c.id === s.id)!
+          const links = s.stacks.reduce((n, st) => n + allLinks(st).length, 0) + hiddenLinks(s)
+          const lists = s.stacks.filter((st) => st.todo).length + hiddenLists(s)
+          if (links !== under(node, (u) => !isList(u)).length) lost.push(`${run}: links of ${s.id}`)
+          if (lists !== under(node, isList).length) lost.push(`${run}: lists of ${s.id}`)
+        }
+      }
+      eq('backup and delete counts: nothing is missed, wherever a link or a list sits', lost.slice(0, 5), [])
+    }
+    eq('restore: it says what was left out, or nothing', [leftOutNote({ links: 0, lists: 0 }), leftOutNote({ links: 1, lists: 0 }), leftOutNote({ links: 3, lists: 2 })], [
+      '',
+      "Left out: 1 link your browser wouldn't save.",
+      "Left out: 3 links your browser wouldn't save, and the items of 2 to-do lists that didn't fit in its sync storage.",
+    ])
   }
 
   // Fold state: one list per device, newest last, capped.
@@ -2065,6 +2193,9 @@ import { carriesFolderLinks } from '../src/lib/sharePlan'
   eq('nested backup: malformed folders and links are passed over', shapeOf(mapTree({ id: 'x', title: 'x', children: [sub(old)] }).spaces[0].stacks[1]), { Odd: ['B=https://b.example/', { Ok: ['https://c.example/=https://c.example/'] }] })
   const bad = { name: 'Bad', bookmarks: [], folders: [{ name: 'F', bookmarks: [{ title: 'Script', url: 'javascript:void(0)' }, { title: 'D', url: 'https://d.example/' }] }] }
   const threw = await writeBackupStack(api as CreateApi, old, bad).then(() => false, () => true)
+  const wroteTodo: unknown[] = []
+  await writeBackupStack(api as CreateApi, old, { name: 'Lists', bookmarks: [{ title: 'K', url: 'https://k.example/' }], todo: [{ text: 'a', done: false }], folders: [{ name: 'In', bookmarks: [], todo: [{ text: 'b', done: true }] }] }, undefined, async (folderId, todo) => { wroteTodo.push([mem.get(folderId)!.title, todo]) })
+  eq('nested backup: a list, its own links, and a list inside a stack come back', [wroteTodo, mem.get(mem.get(old)!.kids!.at(-1)!)!.kids!.map((k) => mem.get(k)!.title)], [[['Lists', [{ text: 'a', done: false }]], ['In', [{ text: 'b', done: true }]]], ['K', 'In']])
   const skipped: string[] = []
   await writeBackupStack(api as CreateApi, old, { ...bad, name: 'Bad 2' }, (url) => skipped.push(url))
   eq('nested backup: a refused link stops an import, a snapshot restore skips it', [threw, skipped, mem.get(mem.get(old)!.kids!.at(-1)!)!.title], [true, ['javascript:void(0)'], 'Bad 2'])
@@ -2721,7 +2852,7 @@ import { WHY_PRICE_OFFER, whyNotOffersPrice } from '../src/lib/nudgePlan'
   eq('price offer: never under the company pro lock', [whyNotOffersPrice({ reason: 'price', now: before, lockPro: true }), whyNotOffersPrice({ reason: 'price', now: before, lockPro: false })], [false, true])
   eq('price offer: no other answer brings it', (['looking', 'try-first', 'payment', 'other'] as const).map((reason) => whyNotOffersPrice({ reason, now: before })), [false, false, false, false])
   eq('price offer: the line and the button', [WHY_PRICE_OFFER.line, WHY_PRICE_OFFER.button, LIFETIME_OFFER_PRICE, LIFETIME_PRICE], [
-    "Here's a founding offer: Pro for life for $9.99 (usually $19), until 31 Dec.",
+    "Here's a founding offer: Pro for life for $9.99 (usually $19), until 31 Dec, Singapore time.",
     'Get Pro for life for $9.99',
     '$9.99',
     '$19',
@@ -2746,7 +2877,7 @@ import { WHY_PRICE_OFFER, whyNotOffersPrice } from '../src/lib/nudgePlan'
 
 // ---------- 0.9.5: one free AI tidy per person ----------
 // The server's budget is plain JavaScript in site/api/_lib/freeTidy.js, with no imports, so it's tested here.
-import { FREE_LINKS, FREE_RUNS, dayPrefix, fits, freeDay, markerLinks, markerPath, readBudget, tally } from '../site/api/_lib/freeTidy.js'
+import { FREE_LINKS, FREE_RUNS, createFreeGate, dayPrefix, fits, freeDay, markerLinks, markerPath, readBudget, tally } from '../site/api/_lib/freeTidy.js'
 import { FREE_TIDY_NOTE, TIDY_LABEL, tidyAccess } from '../src/lib/tidyPlan'
 {
   // The daily budget all free runs share.
@@ -2897,7 +3028,7 @@ import { FOUNDING_LAST_DAYS_FROM, FOUNDING_NOTE, FOUNDING_NOTE_DELAY_MS, FOUNDIN
   ], [true, false, false])
   eq('founding note: the words', [FOUNDING_NOTE.title, FOUNDING_NOTE.line, FOUNDING_NOTE.button], [
     '$2.99 a year ends on 31 Dec',
-    'After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.',
+    'It ends at 23:59 Singapore time. After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.',
     'See Pro',
   ])
   eq('founding note: the prices are the ones Settings shows either side of the deadline', [priceLabel(false, FOUNDING_ENDS), priceLabel(false, FOUNDING_ENDS + 1)], ['$2.99 a year', '$9.99 a year'])
@@ -3512,6 +3643,41 @@ import { WHATS_NEW_0915, whatsNew0915 } from '../src/lib/whatsNewPlan'
   eq('0.9.15 note copy: no "X, not Y" contrasts', words.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
 }
 
+// ---------- 0.9.16: addresses that aren't web pages (linkUrl.ts) and the what's-new note ----------
+import { needsTabsApi, normalizeLinkUrl } from '../src/lib/linkUrl'
+import { WHATS_NEW_0916, whatsNew0916 } from '../src/lib/whatsNewPlan'
+{
+  const kept = ['https://a.com', 'HTTP://a.com', 'chrome://version/', 'edge://settings/', 'brave://rewards', 'file:///C:/x.pdf', 'obsidian://open?vault=x', 'about:blank', 'mailto:a@b.com', 'javascript:void(0)', 'view-source:https://a.com/']
+  eq('link address: one with a scheme of its own is saved as typed', kept.map(normalizeLinkUrl), kept)
+  eq('link address: anything else gets https://', ['example.com', ' example.com/a?b=c:d ', 'localhost:3000', 'example.com:8080/x', '192.168.1.1:80', 'intranet', ''].map(normalizeLinkUrl), ['https://example.com', 'https://example.com/a?b=c:d', 'https://localhost:3000', 'https://example.com:8080/x', 'https://192.168.1.1:80', 'https://intranet', ''])
+  eq("link address: the browser's own pages and files open through the tabs API, web pages and apps as links", ['chrome://version/', 'edge://settings/', 'file:///C:/x.pdf', 'About:version', 'https://a.com', 'http://edge.com', 'mailto:a@b.com', 'obsidian://open'].map((u) => needsTabsApi(u, false)), [true, true, true, true, false, false, false, false])
+  eq('link address: in Firefox every link stays a plain link', needsTabsApi('file:///C:/x.pdf', true), false)
+
+  const now = Date.UTC(2026, 11, 30)
+  const base = { early: false, shows070: -1, updated080: false, shows080: 0, now, installed: now - 40 * 86400000, updated0916: true, shows0916: 0, hasTodo: true }
+  eq("what's new 0.9.16: for boards with a to-do list, three new tabs at most, gone once answered, never in the first week", [
+    pickWhatsNew(base),
+    pickWhatsNew({ ...base, hasTodo: false }),
+    pickWhatsNew({ ...base, shows0916: 3 }),
+    pickWhatsNew({ ...base, shows0916: -1 }),
+    pickWhatsNew({ ...base, updated0916: false }),
+    pickWhatsNew({ ...base, installed: now - 86400000 }),
+    pickWhatsNew({ ...base, welcoming: true }),
+  ], ['0916', null, null, null, null, null, null])
+  eq("what's new 0.9.16: a pending 0.9.15 note still reaches a board with no to-do list, and goes with this one on a board that has one", [
+    pickWhatsNew({ ...base, hasTodo: false, updated0915: true, shows0915: 0 }),
+    pickWhatsNew({ ...base, updated0915: true, shows0915: 0 }),
+    pickWhatsNew({ ...base, shows0916: -1, updated0915: true, shows0915: -1 }),
+    pickWhatsNew({ ...base, early: true, shows070: 0 }),
+  ], ['0915', '0916', null, '070'])
+  eq("what's new 0.9.16: one line, plus the 0.9.15 ones when that note was missed", [
+    whatsNew0916({ missed0915: false, lockImportExport: false }),
+    whatsNew0916({ missed0915: true, lockImportExport: false }).length,
+    whatsNew0916({ missed0915: true, lockImportExport: true }),
+  ], [[WHATS_NEW_0916.drag, WHATS_NEW_0916.race], 4, [WHATS_NEW_0916.drag, WHATS_NEW_0916.race, WHATS_NEW_0915.newTab]])
+  eq('0.9.16 note copy: no em dashes, middle dots or contrasts', (Object.values(WHATS_NEW_0916) as string[]).filter((w) => [0x2014, 0x2013, 0xb7].some((c) => w.includes(String.fromCharCode(c))) || /, not |\bnot just\b|\brather than\b/i.test(w)), [])
+}
+
 // ---------- 0.9.9: the first-run reveal (revealPlan.ts) ----------
 {
   const DAY = 86400000
@@ -3590,6 +3756,11 @@ import { WHATS_NEW_0915, whatsNew0915 } from '../src/lib/whatsNewPlan'
   ], [
     'Made from your bookmarks bar: 41 links in 6 stacks. Your originals stay where they are.',
     'Made from your “Other bookmarks” folder: 1 link in 1 stack. Your originals stay where they are.',
+  ])
+  eq('reveal: Firefox\'s toolbar and Edge\'s bar are named plainly too, and a folder called "constructor" is a folder', ['Bookmarks Toolbar', 'Favorites bar', 'constructor'].map((l) => REVEAL_COPY.made(l, 5, 2).split(':')[0]), [
+    'Made from your bookmarks toolbar',
+    'Made from your favorites bar',
+    'Made from your “constructor” folder',
   ])
   eq('reveal (0.9.11): a source under 5 links is too thin for a reveal; 5 is enough; nothing is not', [
     REVEAL_MIN_LINKS,
@@ -4831,6 +5002,387 @@ import { createHash, createHmac } from 'node:crypto'
   eq('referral copy: the terms state the cap and the 3 days', [REF_COPY.terms.includes('for up to 12 friends (6 years)'), REF_COPY.terms.includes('on 3 different days within 30 days')], [true, true])
   eq('referral copy: the three steps', REF_COPY.steps, ['Share your link', 'Your friend uses Stackboard on 3 different days', 'You both get 6 months of Pro'])
 }
+
+// ---------- Firefox port: separators, plain address-bar text, the store label (AMO names: tests/firefox.test.ts) ----------
+import { mapTree as ffMapTree, isSeparator } from '../src/lib/folderPlan'
+import { planFolder as ffPlanFolder } from '../src/lib/importPlan'
+import { defaultGoDescription, goDescription as ffGoDescription, plainDescription } from '../src/lib/goLinks'
+import { checkoutUrl as ffCheckoutUrl } from '../src/lib/proPlan'
+import { TIDY_ERRORS as ffTidyErrors } from '../src/lib/tidyPlan'
+import { BROWSER, IS_FIREFOX, RATE_PAGE, STORE_NAME, STORE_PAGE, isDevBuild, isEdgeStoreUpdateUrl, isEdgeUserAgent, systemFromUserAgent } from '../src/lib/platform'
+import { chromiumOrigin, extensionOrigin } from '../site/api/_lib/origins.js'
+import { askConsent, hasConsent } from '../src/lib/dataConsent'
+{
+  // Firefox separators carry type 'separator' and the url "data:": the board shows them nowhere.
+  const sep = (id: string, index: number) => ({ id, title: '', url: 'data:', type: 'separator', index })
+  const t = ffMapTree({
+    id: 'root',
+    title: 'Stackboard',
+    children: [
+      {
+        id: 'sp',
+        title: '\u{1F4C1} Work',
+        index: 0,
+        children: [
+          {
+            id: 'st',
+            title: 'Docs',
+            index: 0,
+            children: [
+              { id: 'a', title: 'A', url: 'https://a.example/', index: 0 },
+              sep('s1', 1),
+              { id: 'f', title: 'Inner', index: 2, children: [sep('s2', 0), { id: 'c', title: 'C', url: 'https://c.example/', index: 1 }] },
+              { id: 'b', title: 'B', url: 'https://b.example/', index: 3 },
+            ],
+          },
+          sep('s3', 1),
+        ],
+      },
+      sep('s4', 1),
+    ],
+  })
+  const st = t.spaces[0]?.stacks[0]
+  eq(
+    'firefox: separators are no space, stack, folder or link',
+    [t.spaces.length, t.spaces[0].stacks.length, st.bookmarks.map((b) => b.title), st.folders?.map((f) => [f.title, f.bookmarks.map((b) => b.title)])],
+    [1, 1, ['A', 'B'], [['Inner', ['C']]]],
+  )
+  eq('firefox: a link keeps its index among all children, separators included', st.bookmarks.map((b) => b.index), [0, 3])
+  eq('firefox: isSeparator', [isSeparator({ type: 'separator' }), isSeparator({ type: 'bookmark' }), isSeparator({})], [true, false, false])
+
+  // The Bookmarks Menu of a new Firefox profile, as an import source.
+  const plan = ffPlanFolder(
+    {
+      id: 'menu________',
+      title: 'Bookmarks Menu',
+      children: [
+        { id: 'x', title: 'X', url: 'https://x.example/', type: 'bookmark' },
+        { id: 'm1', title: '', url: 'data:', type: 'separator' },
+        { id: 'js', title: 'Bookmarklet', url: 'javascript:void(0)', type: 'bookmark' },
+        {
+          id: 'moz',
+          title: 'Mozilla Firefox',
+          type: 'folder',
+          children: [
+            { id: 'y', title: 'Get Help', url: 'https://support.mozilla.org/', type: 'bookmark' },
+            { id: 'm2', title: '', url: 'data:', type: 'separator' },
+          ],
+        },
+      ],
+    },
+    { name: 'Bookmarks Menu', emoji: '\u{1F4C1}', looseTitle: 'Links' },
+  )
+  eq(
+    'firefox import: separators are skipped silently, a bookmarklet still counts as skipped',
+    [plan.links, plan.skipped, plan.space.stacks.map((s) => [s.title, s.links.length])],
+    [2, 1, [['Links', 1], ['Mozilla Firefox', 1]]],
+  )
+
+  // The address bar: Chrome reads the markup, Firefox shows the text as it is.
+  const xml = ffGoDescription({ name: 'jira', title: 'jira', url: 'https://jira.example.com/', from: 'policy' }, 'JI')
+  eq('firefox go: the markup comes off for Firefox', plainDescription(xml), 'go/jira From your company jira.example.com')
+  eq('firefox go: entities come back as text', plainDescription('A &amp; B &lt;x&gt; &quot;q&quot; &apos;s'), 'A & B <x> "q" \'s')
+  eq('firefox go: Chrome keeps its default line word for word', defaultGoDescription(false), 'Open the Stackboard link that best matches <match>%s</match>, or search the web for it')
+  eq('firefox go: Firefox gets plain text with no %s', /[<>%]/.test(defaultGoDescription(true)), false)
+
+  // Store labels: the Firefox build says where a checkout came from; Chrome's labels don't change.
+  const now = Date.UTC(2026, 10, 16)
+  const ff = new URL(ffCheckoutUrl(false, now, { surface: 'settings', plan: 'free', version: '0.9.6', firefox: true }))
+  const cr = new URL(ffCheckoutUrl(false, now, { surface: 'settings', plan: 'free', version: '0.9.6' }))
+  const ffDev = new URL(ffCheckoutUrl(false, now, { surface: 'settings', plan: 'free', version: '0.9.6', firefox: true, dev: true }))
+  eq(
+    'firefox checkout: utm_source per store, dev wins',
+    [ff.searchParams.get('utm_source'), cr.searchParams.get('utm_source'), ffDev.searchParams.get('utm_source')],
+    ['extension-firefox', 'extension', 'extension-dev'],
+  )
+  eq('firefox tidy: a declined consent has its own words', ffTidyErrors.consent.startsWith('Nothing was sent'), true)
+
+  // Outside an extension (this test, vite preview) everything answers as Chrome, and consent never blocks.
+  eq(
+    'platform: outside Firefox it is Chrome',
+    [IS_FIREFOX, BROWSER, STORE_NAME, STORE_PAGE, RATE_PAGE, isDevBuild()],
+    [
+      false,
+      'Chrome',
+      'the Chrome Web Store',
+      'https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma',
+      'https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma/reviews',
+      false,
+    ],
+  )
+  const consent = await Promise.all([hasConsent(['bookmarksInfo']), askConsent(['authenticationInfo'])])
+  eq('consent: Chrome never asks and never blocks', consent, [true, true])
+  eq(
+    'platform: the system from a Firefox user agent',
+    [
+      systemFromUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:160.0) Gecko/20100101 Firefox/160.0'),
+      systemFromUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:160.0) Gecko/20100101 Firefox/160.0'),
+      systemFromUserAgent('Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0'),
+      systemFromUserAgent('Mozilla/5.0 (Android 15; Mobile; rv:160.0) Gecko/160.0 Firefox/160.0'),
+      systemFromUserAgent('curl/8'),
+    ],
+    ['Windows', 'macOS', 'Linux', 'Android', null],
+  )
+
+  // Edge Add-ons listing: the browser from its user agent, the store from the update address it writes.
+  eq(
+    'platform: Edge on a computer, not Chrome, Opera or Edge on a phone',
+    [
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 OPR/125.0.0.0',
+      'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36 EdgA/159.0.0.0',
+    ].map(isEdgeUserAgent),
+    [true, false, false, false],
+  )
+  eq(
+    'platform: installed from Edge Add-ons, by the update address',
+    ['https://edge.microsoft.com/extensionwebstorebase/v1/crx', 'https://clients2.google.com/service/update2/crx', 'https://example.com/?x=edge.microsoft.com', undefined, 7].map(isEdgeStoreUpdateUrl),
+    [true, false, false, false, false],
+  )
+
+  // The server's side: who may call the extension-only APIs (site/api/_lib/origins.js).
+  const chromeOrigin = 'chrome-extension://bgcedhchngcopaefchpkbhioagknnpma'
+  const firefoxOrigin = 'moz-extension://7a6f3c2e-1b4d-4e8f-9a0b-5c6d7e8f9a0b'
+  const strangers = ['chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'https://getstackboard.com', 'moz-extension://nope', `${firefoxOrigin}.example.com`, `https://x.test/${firefoxOrigin}`, 'null', '', undefined]
+  eq('origins: Tidy and the feedback answer take Chrome and Firefox pages', [chromeOrigin, firefoxOrigin].map(extensionOrigin), [true, true])
+  eq('origins: AI pick and invites take no Firefox page', [chromeOrigin, firefoxOrigin].map(chromiumOrigin), [true, false])
+  eq('origins: nobody else gets in', strangers.map((o) => extensionOrigin(o) || chromiumOrigin(o)), strangers.map(() => false))
+
+  // The copy rules hold for the new words too.
+  const ffWords = [ffTidyErrors.consent, defaultGoDescription(true)]
+  eq('firefox copy: no em dashes or middle dots', ffWords.filter((w) => [0x2014, 0x2013, 0xb7].some((c) => w.includes(String.fromCharCode(c)))), [])
+  eq('firefox copy: no "X, not Y" contrasts', ffWords.filter((w) => /, not |\bnot just\b|\bnot only\b|\brather than\b/i.test(w)), [])
+}
+
+// ---------- 0.9.16: tidy's markers, the redraw during a long run, taking an import back, clean-up's ticks ----------
+import { BURST_MAX_MS, BURST_MS, makeBurst } from '../src/lib/burst'
+import { removeWritten, type TakeBackApi } from '../src/lib/importChrome'
+import { keepACopy } from '../src/lib/cleanupPlan'
+{
+  type N = { id: string; title: string; url?: string; parent?: string; kids: string[] }
+  const mem = new Map<string, N>()
+  let seq = 0
+  const put = (title: string, parentId?: string, url?: string) => {
+    const id = `n${++seq}`
+    mem.set(id, { id, title, url, parent: parentId, kids: [] })
+    if (parentId) mem.get(parentId)!.kids.push(id)
+    return id
+  }
+  const drop = (id: string) => {
+    const n = mem.get(id)!
+    if (n.kids.length) throw new Error("Can't remove non-empty folder")
+    if (n.parent) mem.get(n.parent)!.kids = mem.get(n.parent)!.kids.filter((k) => k !== id)
+    mem.delete(id)
+  }
+  const dropTree = (id: string) => {
+    for (const k of [...mem.get(id)!.kids]) dropTree(k)
+    drop(id)
+  }
+  const shape = (id: string): unknown => {
+    const n = mem.get(id)!
+    return n.url ? n.title : { [n.title]: n.kids.map(shape) }
+  }
+  type Sub = { id: string; title: string; url?: string; children?: Sub[] }
+  const sub = (id: string): Sub => {
+    const n = mem.get(id)!
+    return { id, title: n.title, ...(n.url ? { url: n.url } : { children: n.kids.map(sub) }) }
+  }
+  const api = {
+    get: async (id: string) => {
+      if (!mem.has(id)) throw new Error("Can't find bookmark for id.")
+      return [{ id, parentId: mem.get(id)!.parent }]
+    },
+    getChildren: async (id: string) => mem.get(id)!.kids.map((k) => ({ id: k, title: mem.get(k)!.title, url: mem.get(k)!.url })),
+    getSubTree: async (id: string) => [sub(id)],
+    create: async (a: { parentId: string; index?: number; title: string; url?: string }) => {
+      const id = put(a.title, a.parentId, a.url)
+      if (a.index !== undefined) {
+        const kids = mem.get(a.parentId)!.kids
+        kids.splice(a.index, 0, kids.pop()!)
+      }
+      return { id }
+    },
+    move: async (id: string, d: { parentId: string; index?: number }) => {
+      const n = mem.get(id)!
+      const from = mem.get(n.parent!)!.kids
+      const was = from.indexOf(id)
+      const to = mem.get(d.parentId)!.kids
+      // Chrome's index counts the node itself while it is still in the folder.
+      const at = d.index === undefined ? undefined : from === to && d.index > was ? d.index - 1 : d.index
+      from.splice(was, 1)
+      to.splice(at ?? to.length, 0, id)
+      n.parent = d.parentId
+    },
+    update: async (id: string, c: { title?: string }) => {
+      if (c.title !== undefined) mem.get(id)!.title = c.title
+    },
+    remove: async (id: string) => drop(id),
+    removeTree: async (id: string) => dropTree(id),
+  }
+
+  // A coloured stack holds its colour as a bookmark; emptied by a tidy, it stayed behind as an empty stack.
+  const space = put('Tidy')
+  const red = put('Red', space)
+  put('Stackboard stack colour', red, 'https://getstackboard.com/stack#c=red')
+  put('r1', red, 'https://r1.example/')
+  const plain = put('Plain', space)
+  put('p1', plain, 'https://p1.example/')
+  const now = () => tidyInput(mapTree({ id: 'x', title: 'x', children: [sub(space)] }).spaces[0])
+  const before = JSON.stringify(shape(space))
+  const input = now()
+  const rec = await runApply(api as unknown as BookmarksApi, space, markSame([{ name: 'All', links: [0, 1] }], input), input)
+  eq('tidy apply: an emptied stack with a colour goes too', shape(space), { Tidy: [{ All: ['r1', 'p1'] }] })
+  await runUndo(api as unknown as BookmarksApi, rec)
+  eq('tidy undo: the stack is back with its colour in place', JSON.stringify(shape(space)), before)
+
+  // A link lands in the emptied stack between its colour going and the stack going: Apply stops there.
+  const input2 = now()
+  const before2 = JSON.stringify(shape(space))
+  const half: TidyRecord = { spaceId: space, children: [], stacks: [], renamed: [], created: [], removed: [] }
+  let landed = ''
+  const racing = { ...api, remove: async (id: string) => {
+    const marker = mem.get(id)!.url?.includes('/stack#')
+    const parent = mem.get(id)!.parent!
+    await api.remove(id)
+    if (marker && !landed) landed = put('landed', parent, 'https://landed.example/')
+  } }
+  const failed = await runApply(racing as unknown as BookmarksApi, space, markSame([{ name: 'All', links: [0, 1] }], input2), input2, half).then(() => false, () => true)
+  await runUndo(api as unknown as BookmarksApi, half)
+  if (landed) await api.remove(landed)
+  eq('tidy undo: a stack Apply could not remove gets its colour back', [failed, JSON.stringify(shape(space))], [true, before2])
+
+  // Undo of a copy takes back what the copy wrote. What was added since stays, and so do the folders it sits in.
+  const home = put('Home')
+  const bar = put('On the bar', home)
+  const b1 = put('b1', bar, 'https://b1.example/')
+  const read = put('Reading', home)
+  const r2 = put('r2', read, 'https://r2.example/')
+  const wrote = new Set([home, bar, b1, read, r2])
+  put('added later', read, 'https://later.example/')
+  const mine = put('My stack', home)
+  put('mine', mine, 'https://mine.example/')
+  const stayed = await removeWritten(home, wrote, api as unknown as TakeBackApi)
+  eq('undo of a copy: what was added since stays', [stayed, shape(home)], [true, { Home: [{ Reading: ['added later'] }, { 'My stack': ['mine'] }] }])
+  const away = put('Away')
+  const a1 = put('a1', away, 'https://a1.example/')
+  const dyed = put('Dyed')
+  const news = put('News', dyed)
+  put('Stackboard stack colour', news, 'https://getstackboard.com/stack#c=red')
+  eq('undo of a copy: a colour given to one of its stacks is nothing to keep', [await removeWritten(dyed, new Set([dyed, news]), api as unknown as TakeBackApi), mem.has(dyed)], [false, false])
+  const some = put('Some')
+  const kept = put('Kept', some)
+  const k1 = put('k1', kept, 'https://k1.example/')
+  put('Stackboard stack colour', kept, 'https://getstackboard.com/stack#c=red')
+  put('added to it', kept, 'https://later2.example/')
+  eq('undo of a copy: a stack that stays keeps its colour', [await removeWritten(some, new Set([some, kept, k1]), api as unknown as TakeBackApi), shape(some)], [true, { Some: [{ Kept: ['Stackboard stack colour', 'added to it'] }] }])
+  eq('undo of a copy: untouched, all of it goes', [await removeWritten(away, new Set([away, a1]), api as unknown as TakeBackApi), mem.has(away), mem.has(a1)], [false, false, false])
+
+  // The redraw during a long run of changes, on a made-up clock: drawing the board takes 120 ms.
+  const play = async (changes: number[], drawMs: number, end: number, stopAt = Infinity) => {
+    let t = 0
+    let timers: { at: number; fn: () => void }[] = []
+    const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve() }
+    const clock = {
+      now: () => t,
+      set: (fn: () => void, ms: number) => { const x = { at: t + ms, fn }; timers.push(x); return x },
+      clear: (x: unknown) => { timers = timers.filter((y) => y !== x) },
+    }
+    const drawn: number[] = []
+    const b = makeBurst(() => { drawn.push(t); return new Promise<void>((done) => clock.set(done, drawMs)) }, clock)
+    for (; t <= end; t++) {
+      if (t === stopAt) b.stop()
+      if (changes.includes(t)) b.changed()
+      for (const x of timers.filter((y) => y.at <= t)) { clock.clear(x); x.fn() }
+      await flush()
+    }
+    return drawn
+  }
+  const every = (ms: number, until: number) => Array.from({ length: Math.floor(until / ms) }, (_, i) => 1 + i * ms)
+  eq('redraw: one change shows at once', await play([5], 120, 1000), [5])
+  eq('redraw: two apart each show at once', await play([5, 700], 120, 1500), [5, 700])
+  const short = await play(every(10, 1500), 120, 3000)
+  eq('redraw: a run of 150 moves draws when it starts and when it is over', short, [1, 1491 + BURST_MS])
+  const long = await play(every(10, 7000), 120, 9000)
+  eq('redraw: a long run shows how far it is every two seconds or so', [long.length, long.slice(1, -1).every((x, i) => x - long[i] >= BURST_MAX_MS && x - long[i] < BURST_MAX_MS + 200), long.at(-1)], [5, true, 6991 + BURST_MS])
+  eq('redraw: nothing after the page lets go', await play([5, 200], 120, 1000, 230), [5])
+
+  // Clean-up: three copies, two ticked, and the one being kept is deleted in another tab.
+  const copy = (id: string) => ({ id, title: id, url: 'https://same.example/' })
+  const group = (...ids: string[]) => [{ url: 'https://same.example/', links: ids.map(copy) }] as unknown as Parameters<typeof keepACopy>[1]
+  const ticks = (...ids: string[]) => new Set(ids)
+  eq('clean-up: a group never ends up with every copy ticked by itself', [...keepACopy(ticks('b', 'c'), group('b', 'c'), ticks())], ['c'])
+  eq('clean-up: a tick the person made stays', [...keepACopy(ticks('b', 'c'), group('b', 'c'), ticks('b'))], ['b', 'c'])
+  eq('clean-up: a group with a copy left is left alone', [...keepACopy(ticks('b', 'c'), group('a', 'b', 'c'), ticks())], ['b', 'c'])
+
+  // Flags and keycaps are emoji too: they were left in the space's name as text.
+  eq('icons: a flag or a keycap leads a space like any emoji', ['🇸🇬 Singapore', '1️⃣ First', '#️⃣ Tags', '7 Wonders', 'SG Trip'].map((t) => parseSpaceTitle(t)), [
+    { emoji: '🇸🇬', name: 'Singapore' },
+    { emoji: '1️⃣', name: 'First' },
+    { emoji: '#️⃣', name: 'Tags' },
+    { ...parseSpaceTitle('7 Wonders'), name: '7 Wonders' },
+    { ...parseSpaceTitle('SG Trip'), name: 'SG Trip' },
+  ])
+}
+
+// ---------- 0.9.16: site icons a few at a time (favicon.ts) ----------
+{
+  const inTurn = fewAtOnce(3, 40)
+  let now = 0
+  let most = 0
+  const order: number[] = []
+  const job = (n: number) => async () => {
+    most = Math.max(most, ++now)
+    order.push(n)
+    await new Promise((r) => setTimeout(r, 1))
+    now--
+    if (n === 4) throw new Error('no icon')
+    return n
+  }
+  const got = await Promise.allSettled(Array.from({ length: 10 }, (_, n) => inTurn(job(n))))
+  eq('icons in turn: three at once at most, in order, and one that fails holds up nothing', [most, order.join(''), got.filter((r) => r.status === 'fulfilled').length], [3, '0123456789', 9])
+  for (let i = 0; i < 3; i++) void inTurn(() => new Promise(() => {}))
+  eq('icons in turn: three that never answer give their places on', await inTurn(async () => 'through'), 'through')
+}
+
+// ---------- 0.9.16: the server's limits (site/api/_lib) ----------
+import { PER_CONNECTION, takeCall } from '../site/api/_lib/limits.js'
+import { checkPro } from '../site/api/_lib/license.js'
+{
+  const store: number[] = []
+  let reads = 0
+  const wait = () => new Promise((done) => setTimeout(done, 1))
+  const gate = createFreeGate({
+    used: async () => { reads++; await wait(); return { runs: store.length, links: store.reduce((a, b) => a + b, 0) } },
+    mark: async (_day: string, links: number) => { await wait(); store.push(links) },
+  })
+  const budget = { runs: 10, links: 3000 }
+  const many = await Promise.all(Array.from({ length: 60 }, () => gate('2026-12-23', 100, budget)))
+  eq('free tidy: sixty runs sent at once share a budget of ten', [many.filter((x) => x === 'ok').length, store.length], [10, 10])
+  await gate('2026-12-23', 100, budget)
+  const before = reads
+  eq('free tidy: a day found full costs no more reads', [await gate('2026-12-23', 1, budget), reads - before], ['free-cap', 0])
+  store.length = 0
+  eq('free tidy: the next day starts over, and the links count too', [await gate('2026-12-24', 2000, budget), await gate('2026-12-24', 2000, budget), await gate('2026-12-24', 1000, budget)], ['ok', 'free-cap', 'ok'])
+  const broken = createFreeGate({ used: async () => ({ runs: 0, links: 0 }), mark: async () => { throw new Error('store down') } })
+  eq('free tidy: a run that cannot be counted does not start', await broken('2026-12-24', 1, budget).then(() => 'ran', (e: Error) => e.message), 'store down')
+
+  const from = (ip: string) => ({ headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } })
+  const t0 = Date.UTC(2026, 11, 23, 12)
+  const calls = (ip: string, n: number, t = t0) => Array.from({ length: n }, () => takeCall(from(ip), 'bye', PER_CONNECTION, t)).filter(Boolean).length
+  eq('limits: a connection gets its calls for the day, each connection its own, and a new day starts over', [calls('203.0.113.5', 50), calls('203.0.113.6', 3), calls('2001:db8:1:2::1', 15) + calls('2001:db8:1:2::2', 15), calls('203.0.113.5', 1, t0 + 86400000)], [PER_CONNECTION, 3, PER_CONNECTION, 1])
+
+  const realFetch = globalThis.fetch
+  const answers: unknown[] = []
+  for (const status of [429, 408, 425, 500, 404]) {
+    globalThis.fetch = (async () => new Response('{}', { status })) as typeof fetch
+    answers.push(await checkPro({ key: `STACKBOARD-${status}`, activationId: 'a' }))
+  }
+  globalThis.fetch = realFetch
+  eq("license: when Polar is busy the key isn't called bad", answers, [null, null, null, null, false])
+}
+
+raceTests(eq)
 
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS')
 process.exit(fails ? 1 : 0)

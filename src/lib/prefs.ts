@@ -11,6 +11,7 @@ const STACK_LIST_FOLDED = 'stackable:stackListFolded'
 const OPENS = 'stackable:opens'
 const FIRST_SEEN = 'stackable:firstSeen'
 const RATING = 'stackable:rating'
+const RATING_SHOWS = 'stackable:ratingShows'
 const KEEP_HINT_SHOWN = 'stackable:keepHintShown'
 const STASHES = 'stackable:stashes'
 const WHATS_NEW = 'stackable:whatsNew070'
@@ -18,6 +19,7 @@ const WHATS_NEW_080 = 'stackable:whatsNew080'
 const WHATS_NEW_090 = 'stackable:whatsNew090'
 const WHATS_NEW_097 = 'stackable:whatsNew097'
 const WHATS_NEW_0915 = 'stackable:whatsNew0915'
+const WHATS_NEW_0916 = 'stackable:whatsNew0916'
 const TRIAL_ENDING = 'stackable:trialEnding'
 const TRIAL_ENDED = 'stackable:trialEnded'
 const MOMENTS = 'stackable:proMoments'
@@ -74,6 +76,9 @@ export const prefs = {
   /** 'rated' or 'dismissed' once the one-time rating ask has been answered. */
   rating: () => read(RATING),
   setRating: (answer: 'rated' | 'dismissed') => write(RATING, answer),
+  /** New tabs the rating ask has shown on (0.9.16); left unanswered it stops after a few (ratingAnswered). */
+  ratingShows: (): number => Number(read(RATING_SHOWS)) || 0,
+  bumpRatingShows: () => write(RATING_SHOWS, String((Number(read(RATING_SHOWS)) || 0) + 1)),
   stashes: (): number => Number(read(STASHES)) || 0,
   /** The same count, or null when this device has never counted a stash (0.9.10: the year's picture leaves it out). */
   stashesCounted: (): number | null => {
@@ -100,6 +105,9 @@ export const prefs = {
   /** The same for the 0.9.15 note (0.9.15). */
   whatsNew0915Shows: (): number => Number(read(WHATS_NEW_0915)) || 0,
   setWhatsNew0915Shows: (n: number) => write(WHATS_NEW_0915, String(n)),
+  /** The same for the 0.9.16 note (0.9.16). */
+  whatsNew0916Shows: (): number => Number(read(WHATS_NEW_0916)) || 0,
+  setWhatsNew0916Shows: (n: number) => write(WHATS_NEW_0916, String(n)),
   /** New tabs that showed the trial-end recap, ending and ended; -1 once answered (0.9.0). */
   trialCardShows: (card: 'ending' | 'ended'): number => Number(read(card === 'ending' ? TRIAL_ENDING : TRIAL_ENDED)) || 0,
   setTrialCardShows: (card: 'ending' | 'ended', n: number) => write(card === 'ending' ? TRIAL_ENDING : TRIAL_ENDED, String(n)),

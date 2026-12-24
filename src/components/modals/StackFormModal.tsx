@@ -6,6 +6,7 @@ import { locate } from '../../lib/folderPlan'
 import { useStackableStore } from '../../store/useStackableStore'
 import { openCheckout, usePro } from '../../lib/pro'
 import { canMakeTodo, keepsTodoFree, offersTodo } from '../../lib/proPlan'
+import { BROWSER } from '../../lib/platform'
 
 interface Props {
   mode: 'add' | 'edit'
@@ -124,7 +125,7 @@ export function StackFormModal({ mode, spaceId, stackId, initialTitle = '', fold
         )}
         {kind === 'todo' && !todoLocked && (
           <p className="mt-2 text-xs text-muted">
-            To-dos sync through Chrome with your extension settings. They aren't bookmarks, so
+            To-dos sync through {BROWSER} with your extension settings. They aren't bookmarks, so
             removing Stackboard deletes them.
           </p>
         )}

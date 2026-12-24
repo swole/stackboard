@@ -115,6 +115,28 @@ export function goSuggestions(query: string, entries: readonly GoEntry[], limit 
   return rankGo(query, entries, limit).map((e) => ({ content: e.url, description: goDescription(e, query) }))
 }
 
+/**
+ * Firefox shows a suggestion's description as plain text, tags and entities included (its urlbar
+ * uses the string as the result's title; read in Firefox 160's UrlbarProviderOmnibox), so there the
+ * markup comes off: "<match>go/ji</match>ra <dim>Your board</dim>" reads "go/jira Your board".
+ */
+export function plainDescription(xml: string): string {
+  return xml
+    .replace(/<\/?(match|dim|url)>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
+/** The address bar's own line for "go ..." before any suggestion: Firefox shows it as typed, with no %s. */
+export function defaultGoDescription(plain: boolean): string {
+  return plain
+    ? 'Open the Stackboard link that best matches, or search the web'
+    : 'Open the Stackboard link that best matches <match>%s</match>, or search the web for it'
+}
+
 /** A full web address someone typed or picked from the suggestions. */
 export function looksLikeUrl(text: string): boolean {
   return /^https?:\/\/\S+$/i.test(text.trim())

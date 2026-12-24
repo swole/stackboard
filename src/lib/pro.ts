@@ -21,11 +21,14 @@ import {
   readEarlyTodo,
   readTrial,
   readValidation,
+  type CheckoutFrom,
   type CheckoutSurface,
   type License,
   type ProState,
   type ProSub,
 } from './proPlan'
+import { BROWSER, IS_FIREFOX, isDevBuild, systemFromUserAgent } from './platform'
+import { FEEDBACK, KEY_CHECK, askConsent, consentApplies, hasConsent } from './dataConsent'
 import { REF_KEYS, readFriend, readSpans, readStoredStatus, refUntil, type RefFriend, type RefStatus, type Span } from './refPlan'
 
 // Stackboard Pro on this computer (0.7.0); the rules are in proPlan.ts.
@@ -34,8 +37,17 @@ import { REF_KEYS, readFriend, readSpans, readStoredStatus, refUntil, type RefFr
 // activation and Polar's last answer in storage.local. The trial start and the early-user mark
 // sync too, so a second computer neither restarts the trial nor loses the mark.
 // Polar is the only server involved, and its license API answers any origin: no host permission.
+// Firefox: the key goes to Polar only once the person has given Firefox's OK for it (dataConsent.ts,
+// asked when they press Activate); until then every key check reads as offline.
 
 const KEY = 'proKey' // sync: { key }
+/**
+ * Firefox: a key stays on the computer it was pasted on, in local storage alone. Checking it takes
+ * Firefox's OK on each computer, and only a click can ask for that, so a key that came through sync
+ * could never switch Pro on by itself: the person pastes it, and that click asks. Nothing in sync is
+ * read or written as a key there. Chrome and Edge sync it, and every computer activates itself.
+ */
+export const KEY_STAYS = IS_FIREFOX
 const LICENSE = 'proLicense' // local: License
 /** sync: { startedAt, auto? }. `auto` (0.9.2): the trial started by itself on install (background.ts). */
 const TRIAL = 'proTrial'
@@ -116,13 +128,18 @@ function derive(license: License | null, trialStartedAt: number | null): ProStat
 }
 
 /** "Chrome on Windows": shown next to each computer in Polar's customer portal. */
-function deviceLabel(): string {
+async function deviceLabel(): Promise<string> {
+  // Firefox has no userAgentData: its name, and the system from the user agent string. Both are
+  // technical data, so they go along only with the person's OK for that (never asked for here).
+  if (IS_FIREFOX) return (await hasConsent(FEEDBACK)) ? `Firefox on ${systemFromUserAgent(navigator.userAgent) ?? 'a computer'}` : 'A computer'
   const ua = (navigator as Navigator & { userAgentData?: { platform?: string; brands?: { brand: string }[] } }).userAgentData
   const brand = ua?.brands?.map((b) => b.brand).find((b) => /Edge|Brave|Opera|Vivaldi/.test(b))
   return `${brand ?? 'Chrome'} on ${ua?.platform || 'a computer'}`
 }
 
 async function post(path: 'activate' | 'validate' | 'deactivate', body: object): Promise<{ status: number; body: unknown }> {
+  // Firefox without the person's OK for the key check (dataConsent.ts): nothing is sent, as if offline.
+  if (!(await hasConsent(KEY_CHECK))) return { status: 0, body: null }
   try {
     const r = await fetch(`${LICENSE_API}/${path}`, {
       method: 'POST',
@@ -160,9 +177,10 @@ async function exclusive<T>(fn: () => Promise<T>): Promise<T | undefined> {
 /**
  * Activates this computer, then asks Polar about the key. A place this computer already holds for
  * the key is checked again first, so a retry (a new tab closed mid-way, a timeout, the key pasted
- * again) never takes a second of the key's five places.
+ * again) never takes a second of the key's five places. `check`: the key was already kept here, so
+ * where local storage is its only record (KEY_STAYS), one removed meanwhile gets its new place back.
  */
-async function activateHere(key: string): Promise<License | { problem: 'unknown-key' | 'device-limit' | 'ended' | 'network' }> {
+async function activateHere(key: string, check = false): Promise<License | { problem: 'unknown-key' | 'device-limit' | 'ended' | 'network' }> {
   const held = await storedLicense()
   if (held?.key === key && held.activationId) {
     const v = await post('validate', { key, activation_id: held.activationId })
@@ -171,9 +189,13 @@ async function activateHere(key: string): Promise<License | { problem: 'unknown-
     if (v.status === 200 || r.status === 'revoked') return r
     // Anything else: that place is gone (removed in the portal), so take a new one below.
   }
-  const act = await post('activate', { key, label: deviceLabel() })
+  const act = await post('activate', { key, label: await deviceLabel() })
   const got = readActivation(act.status, act.body)
   if ('error' in got) return { problem: got.error }
+  if (check && KEY_STAYS && !(await keptHere(key))) {
+    void post('deactivate', { key, activation_id: got.activationId })
+    return { problem: 'network' } // nothing to save: the tab already knows the key is gone
+  }
   // Keep the place at once: if this tab closes or Polar goes quiet before the check below, the
   // next try checks this place instead of taking another.
   await saveLicense({ key, activationId: got.activationId }).catch(() => {})
@@ -183,6 +205,11 @@ async function activateHere(key: string): Promise<License | { problem: 'unknown-
 
 async function storedLicense(): Promise<License | undefined> {
   return (await chrome.storage.local.get(LICENSE))[LICENSE] as License | undefined
+}
+
+/** KEY_STAYS: this computer still holds `key`. Another tab may have removed or replaced it during a call. */
+async function keptHere(key: string): Promise<boolean> {
+  return (await storedLicense())?.key === key
 }
 
 async function saveLicense(license: License | null): Promise<void> {
@@ -198,7 +225,9 @@ const NOTES = {
   ended: 'That key belongs to a subscription that has ended.',
   disabled: 'That key has been turned off.',
   busy: 'Another Stackboard tab is checking your key. Try again in a moment.',
-  syncFull: "Pro is on for this computer. Chrome's sync storage is full, so paste the key on your other computers too.",
+  syncFull: `Pro is on for this computer. ${BROWSER}'s sync storage is full, so paste the key on your other computers too.`,
+  placeTaken: "The key is gone from this computer. Polar still counts it as one of your five; free its place in Polar's customer portal.",
+  consent: 'Firefox needs your OK before Stackboard checks the key with Polar. Try again and choose Allow.',
 } as const
 
 export const usePro = create<ProStore>((set, get) => ({
@@ -231,8 +260,15 @@ export const usePro = create<ProStore>((set, get) => ({
       set({ note: NOTES.badKey })
       return false
     }
+    // Firefox asks for its OK here, while the click is still being handled (dataConsent.ts): the key
+    // goes to Polar only after it. Chrome answers yes at once.
+    const consent = askConsent(KEY_CHECK)
     set({ busy: true, note: null })
     try {
+      if (!(await consent)) {
+        set({ note: NOTES.consent })
+        return false
+      }
       const done = await exclusive(async () => {
         const got = await activateHere(key)
         if ('problem' in got) {
@@ -251,6 +287,7 @@ export const usePro = create<ProStore>((set, get) => ({
         set({ license: got, state: derive(got, get().trialStartedAt), checkoutAt: null })
         await saveLicense(got)
         void chrome.storage.local.remove(CHECKOUT_KEY).catch(() => {})
+        if (KEY_STAYS) return true
         try {
           await chrome.storage.sync.set({ [KEY]: { key } })
         } catch {
@@ -270,14 +307,25 @@ export const usePro = create<ProStore>((set, get) => ({
 
   check: async (force = false) => {
     if (!IS_EXTENSION || !get().license) return
+    // A forced check is a button press (Check again, Activate on this computer): Firefox can ask for
+    // its OK there. The checks a new tab runs by itself never ask; without the OK they read as offline.
+    const consent = force ? askConsent(KEY_CHECK) : null
     set({ busy: true })
     try {
+      if (consent && !(await consent)) {
+        set({ note: NOTES.consent })
+        return
+      }
       await exclusive(async () => {
         // Another tab may have just checked or activated: start from what's stored.
         let prev = get().license
         if (!prev) return
         const stored = await storedLicense()
-        if (stored?.key === prev.key) prev = stored
+        if (KEY_STAYS) {
+          // Storage is the key's only record: what it holds now is the key.
+          if (!stored) return set({ license: null, state: derive(null, get().trialStartedAt) })
+          prev = stored
+        } else if (stored?.key === prev.key) prev = stored
         if (!force && !needsCheck(prev, Date.now())) {
           set({ license: prev, state: derive(prev, get().trialStartedAt) })
           return
@@ -286,7 +334,7 @@ export const usePro = create<ProStore>((set, get) => ({
         if (!prev.activationId) {
           // A key that arrived through sync, or one this computer was removed from: take a place.
           if (prev.status === 'removed' && !force) return
-          const got = await activateHere(prev.key)
+          const got = await activateHere(prev.key, true)
           if ('problem' in got) {
             if (got.problem === 'network') return
             next = { key: prev.key, status: got.problem === 'ended' ? 'revoked' : got.problem, checkedAt: Date.now() }
@@ -302,6 +350,11 @@ export const usePro = create<ProStore>((set, get) => ({
               next = { key: prev.key, status: 'removed', checkedAt: Date.now() }
             }
           }
+        }
+        if (KEY_STAYS && !(await keptHere(prev.key))) {
+          // Removed or replaced while Polar was answering: that stands.
+          const now = (await storedLicense()) ?? null
+          return set({ license: now, state: derive(now, get().trialStartedAt) })
         }
         set({ license: next, state: derive(next, get().trialStartedAt) })
         await saveLicense(next)
@@ -319,9 +372,17 @@ export const usePro = create<ProStore>((set, get) => ({
   remove: async () => {
     const prev = get().license
     if (!IS_EXTENSION) return
+    // Firefox: giving this computer's place back sends the key once more, so it needs the OK too (no
+    // prompt while that stands). Declined, the key still goes; its place is freed in the portal.
+    const consent = consentApplies() && prev?.activationId ? askConsent(KEY_CHECK) : null
     set({ busy: true, note: null })
     try {
+      const allowed = consent ? await consent : true
+      // Gone from storage before Polar answers, so a check in another tab, or a tab closed meanwhile,
+      // can't leave it behind.
+      if (KEY_STAYS) await saveLicense(null)
       if (prev?.activationId) await post('deactivate', { key: prev.key, activation_id: prev.activationId })
+      if (!allowed) set({ note: NOTES.placeTaken })
       set({ license: null, state: derive(null, get().trialStartedAt) })
       await saveLicense(null)
       set({ sub: null })
@@ -442,8 +503,18 @@ export function openCheckout(surface: CheckoutSurface, opts: { lifetime?: boolea
   const offer = !!opts.offer && now <= FOUNDING_ENDS
   s.markCheckout(lifetime, offer)
   const manifest = IS_EXTENSION ? chrome.runtime.getManifest() : null
-  const from = { surface, plan: checkoutPlan(s.state, s.trialAuto), version: manifest?.version, dev: !manifest?.update_url }
-  void openInNewTab(offer ? lifetimeOfferUrl(from) : lifetime ? lifetimeCheckoutUrl(from, now) : checkoutUrl(s.early, now, from), true)
+  const from: CheckoutFrom = {
+    surface,
+    plan: checkoutPlan(s.state, s.trialAuto),
+    version: manifest?.version,
+    dev: manifest ? isDevBuild() : true,
+    ...(IS_FIREFOX ? { firefox: true } : {}),
+  }
+  const url = (f?: CheckoutFrom) => (offer ? lifetimeOfferUrl(f) : lifetime ? lifetimeCheckoutUrl(f, now) : checkoutUrl(s.early, now, f))
+  if (!IS_FIREFOX) return void openInNewTab(url(from), true)
+  // Firefox: the labels are interaction data, so they go along only with the person's OK on record
+  // (dataConsent.ts, never asked for here: no prompt between someone and the checkout). Without it, the plain link.
+  void hasConsent(FEEDBACK).then((ok) => openInNewTab(url(ok ? from : undefined), true))
 }
 
 let started = false
@@ -473,7 +544,7 @@ export function initPro(): void {
       ref = { friend: readFriend(sync[REF_KEYS.friend]), status: readStoredStatus(sync[REF_KEYS.status]), paid: readSpans(sync[REF_KEYS.paid]) }
       const held = local[LICENSE] as License | undefined
       // A key kept on this computer only (sync storage was full when it was added) still counts.
-      const license = forKey(readKey(sync[KEY]) ?? (held?.localOnly ? held.key : null), held)
+      const license = forKey(KEY_STAYS ? held?.key ?? null : readKey(sync[KEY]) ?? (held?.localOnly ? held.key : null), held)
       // A trial change that landed during the read is newer than what the read found.
       const current = usePro.getState()
       const fresh = trialChanges === seen
@@ -507,6 +578,12 @@ export function initPro(): void {
     if (area === 'local' && LICENSE in changes) {
       // Another tab on this computer checked the key.
       const l = changes[LICENSE].newValue as License | undefined
+      if (KEY_STAYS) {
+        // Also how a key added or removed in another tab arrives. One without a status is still being
+        // activated (activateHere keeps its place first), and says nothing yet.
+        if (!l || l.status) usePro.setState({ license: l ?? null, state: derive(l ?? null, s.trialStartedAt) })
+        return
+      }
       if (l && s.license && l.key === s.license.key) usePro.setState({ license: l, state: derive(l, s.trialStartedAt) })
       return
     }
@@ -533,7 +610,7 @@ export function initPro(): void {
       const trialStartedAt = trial?.startedAt ?? null
       usePro.setState({ trialStartedAt, trialAuto: !!trial?.auto, state: derive(usePro.getState().license, trialStartedAt) })
     }
-    if (KEY in changes) {
+    if (KEY in changes && !KEY_STAYS) {
       const key = readKey(changes[KEY].newValue)
       if (key === (s.license?.key ?? null)) return
       void (async () => {

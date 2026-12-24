@@ -10,6 +10,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         newtab: 'newtab.html',
+        race: 'race.html',
       },
     },
   },

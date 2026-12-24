@@ -5,12 +5,13 @@ import { searchTree } from './search'
 // Pure, so tests/unit.test.ts covers what a query lists and in what order; the bar itself is
 // components/CommandBar.tsx. Links rank with the board's own search (search.ts).
 
-export type CommandAction = 'new-space' | 'new-stack' | 'stash' | 'settings' | 'light' | 'dark' | 'cleanup' | 'tidy'
+export type CommandAction = 'new-space' | 'new-stack' | 'stash' | 'race' | 'settings' | 'light' | 'dark' | 'cleanup' | 'tidy'
 
 export const ACTIONS: readonly { id: CommandAction; label: string; words: string }[] = [
   { id: 'new-space', label: 'New space', words: 'add create' },
   { id: 'new-stack', label: 'New stack here', words: 'add create list to-do' },
   { id: 'stash', label: 'Stash this window', words: 'save tabs close' },
+  { id: 'race', label: 'Race my tabs', words: 'close decide random game' },
   { id: 'settings', label: 'Open Settings', words: 'preferences options pro' },
   { id: 'light', label: 'Light', words: 'theme mode' },
   { id: 'dark', label: 'Dark', words: 'theme mode night' },

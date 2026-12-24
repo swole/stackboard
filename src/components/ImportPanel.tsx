@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { listSources, createPlannedSpace, type ImportSource } from '../lib/importChrome'
-import { deleteSpace } from '../lib/bookmarks'
+import { listSources, createPlannedSpace, nothingWritten, removeWritten, type ImportSource } from '../lib/importChrome'
 import { countPlanned, countPlannedFolders, countPlannedStack, plural, withLeadStack, type PlannedStack } from '../lib/importPlan'
 import { loadFreeTidy } from '../lib/tidy'
 import { offerTidyCoach } from '../lib/tidyCoach'
@@ -98,11 +97,13 @@ export function ImportPanel({ sources, variant, onDone, from = 'chrome', lead = 
     // 0.9.6: the coach mark below needs to know whether the free tidy is used (storage only).
     loadFreeTidy()
     const created: string[] = []
+    const written = nothingWritten()
     try {
       let base = 0
       for (const space of withLeadStack(chosen.map((s) => s.plan.space), leadOn ? lead : null)) {
         const id = await createPlannedSpace(space, (n) =>
           setProgress({ done: base + n, total: links }),
+          written,
         )
         created.push(id)
         base += countPlanned(space)
@@ -119,10 +120,10 @@ export function ImportPanel({ sources, variant, onDone, from = 'chrome', lead = 
       showToast({
         verb: 'Copied',
         title: chosen.length === 1 ? chosen[0].label : plural(chosen.length, from === 'arc' ? 'Arc space' : 'folder'),
-        detail: plural(links, 'link'),
-        duration: 7000,
+        detail: written.refused ? `${plural(links - written.refused, 'link')}; your browser wouldn't save ${written.refused} more` : plural(links, 'link'),
+        duration: written.refused ? 12_000 : 7000,
         undo: async () => {
-          for (const id of created) await deleteSpace(id)
+          for (const id of created) await removeWritten(id, written.ids)
           await refresh()
         },
       })
@@ -130,6 +131,8 @@ export function ImportPanel({ sources, variant, onDone, from = 'chrome', lead = 
       onDone?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      // The welcome screen goes once there's a space, and this message with it (0.9.16).
+      if (variant === 'welcome') useStackableStore.getState().reportError('copy everything', err)
     } finally {
       setProgress(null)
       if (variant === 'welcome') setOnboarding(false)

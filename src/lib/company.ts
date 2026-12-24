@@ -17,6 +17,7 @@ import {
   type ManagedConfig,
 } from './managedPlan'
 import type { CompanyLocks, StackableTree } from './types'
+import { isDevBuild } from './platform'
 
 // Teams (0.8.0): reads the company board from Chrome policy. The rules are in managedPlan.ts.
 // Nothing here needs a permission: chrome.storage.managed comes with "storage" plus the
@@ -56,13 +57,12 @@ function json(raw: string | null): unknown {
   }
 }
 
-/** Store builds always carry an update_url; a build loaded unpacked (the e2e suite) doesn't. */
+/**
+ * Store builds always carry an update_url; a build loaded unpacked (the e2e suite) doesn't. Firefox
+ * builds never carry one, so there a temporary add-on is the test build (platform.ts).
+ */
 function unpacked(): boolean {
-  try {
-    return !('update_url' in chrome.runtime.getManifest())
-  } catch {
-    return false
-  }
+  return isDevBuild()
 }
 
 /**

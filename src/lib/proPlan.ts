@@ -33,6 +33,8 @@ export const TRIAL_DAYS = 14
 const DAY = 24 * 60 * 60 * 1000
 /** How often a key is checked again. */
 export const RECHECK_MS = 3 * DAY
+/** ...and one that isn't good right now (0.9.16): a renewal that failed at first can still go through. */
+export const RECHECK_BAD_MS = DAY
 /** How long Pro keeps working when Polar can't be reached. */
 export const OFFLINE_GRACE_MS = 14 * DAY
 
@@ -175,10 +177,27 @@ export function keepsTodoFree(p: { early: boolean; earlyTodo: boolean | null }):
   return p.early && p.earlyTodo === true
 }
 
-/** True when the key is due another check (never checked, or the last answer is three days old). */
+/** True when the key is due another check: never checked, or the last answer is three days old (a day, for a key that isn't good). */
 export function needsCheck(license: License | null, now: number): boolean {
   if (!license) return false
-  return !license.checkedAt || now - license.checkedAt >= RECHECK_MS
+  return !license.checkedAt || now - license.checkedAt >= (license.status === 'granted' ? RECHECK_MS : RECHECK_BAD_MS)
+}
+
+/**
+ * 0.9.16: whether the key in use stays when the thanks page brings another. The new key takes over, as
+ * it always did, unless it is known to add nothing here: Pro for life is in use (they bought a gift),
+ * or a plan is and the new key belongs to a different one (a gift, a link someone sent). A yearly plan
+ * makes way for Pro for life: the page names the running plan then, which is the one known here. It
+ * makes way as well once the period last heard of is over, since it may have ended or renewed.
+ * `plan` is what sync storage says about the key in use; `synced`, the key there, is the one in use on
+ * every computer, and `held` is this computer's own record.
+ */
+export function keepsHeldKey(p: { held: License | null | undefined; synced: string | null; plan: ProSub | null; key: string; sub: ProSub | null; now: number }): boolean {
+  const inUse = p.synced ?? (p.held?.localOnly ? p.held.key : null)
+  if (!inUse || inUse === p.key || !p.plan) return false
+  if (p.held?.key === inUse && p.held.status !== 'granted') return false
+  if (p.plan.periodEnd && p.plan.periodEnd < p.now) return false
+  return !!p.plan.lifetime || (!!p.sub && !p.sub.lifetime && p.sub.startedAt !== p.plan.startedAt)
 }
 
 /** -1, 0 or 1, comparing dotted versions numerically ("0.10.0" is newer than "0.9.9"). */
@@ -257,6 +276,8 @@ export interface CheckoutFrom {
   version?: string
   /** An unpacked build (tests, development): its checkouts are labelled so they stay out of the numbers. */
   dev?: boolean
+  /** The Firefox build: utm_source names the store it came from (extension-firefox). */
+  firefox?: boolean
 }
 
 /**
@@ -280,7 +301,8 @@ export function lifetimeOfferUrl(from?: CheckoutFrom): string {
 
 function labelled(base: string, from?: CheckoutFrom): string {
   if (!from) return base
-  const q = new URLSearchParams({ utm_source: from.dev ? 'extension-dev' : 'extension', utm_medium: from.surface, utm_content: from.plan })
+  const source = from.dev ? 'extension-dev' : from.firefox ? 'extension-firefox' : 'extension'
+  const q = new URLSearchParams({ utm_source: source, utm_medium: from.surface, utm_content: from.plan })
   if (from.version && /^\d+(\.\d+){0,3}$/.test(from.version)) q.set('utm_campaign', `v${from.version}`)
   return `${base}?${q}`
 }

@@ -51,7 +51,7 @@ export function DueMenu({ due, repeat, today, onDue, onRepeat, onClose }: Props)
       ref={ref}
       role="menu"
       data-due-menu
-      className="absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-line bg-raised p-1 text-sm shadow-md"
+      className="absolute right-0 top-full z-30 mt-1 w-64 cursor-default rounded-lg border border-line bg-raised p-1 text-sm shadow-md"
     >
       {PICKS.map(([id, label]) => {
         const day = quickDay(id, today)
@@ -76,8 +76,10 @@ export function DueMenu({ due, repeat, today, onDue, onRepeat, onClose }: Props)
         <input
           type="date"
           data-due-date
-          value={due ?? ''}
-          onChange={(e) => e.target.value && onDue(e.target.value)}
+          // Its own value, and nothing saved until the year is whole: typed digit by digit, 2027 starts as
+          // the year 0002, and writing the old date back at that point wiped the typing (0.9.16).
+          defaultValue={due ?? ''}
+          onChange={(e) => e.target.value >= '2000' && onDue(e.target.value)}
           className="w-[8.25rem] min-w-0 rounded border border-line bg-card px-1.5 py-0.5 text-xs text-fg focus:border-focus focus:outline-none"
         />
       </label>

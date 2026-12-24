@@ -1,17 +1,20 @@
 import { archiveIdleTabs, declareBankruptcy, stashWindow } from './lib/stash'
-import { uninstallUrl } from './lib/uninstall'
+import { raceTabs } from './lib/race'
+import { UNINSTALL_PAGE, uninstallUrl } from './lib/uninstall'
 import { PRO_VERSION, REVERSE_TRIAL, compareVersions, reverseTrialOnInstall } from './lib/proPlan'
 import { onShareMessage } from './lib/shareWorker'
 import { onProMessage } from './lib/proHandoff'
 import { onRefMessage, reloadRefPages } from './lib/refHandoff'
-import { readTree } from './lib/bookmarks'
+import { UNDO_MESSAGE, readTree, recreateNode, type NodeSnapshot } from './lib/bookmarks'
 import { readCompany, readLocks, watchCompany } from './lib/company'
-import { goEntries, goSuggestions, looksLikeUrl, rankGo, searchDisposition, type GoEntry } from './lib/goLinks'
+import { defaultGoDescription, goEntries, goSuggestions, looksLikeUrl, plainDescription, rankGo, searchDisposition, type GoEntry } from './lib/goLinks'
 import { forgetTab, noteActivated, startTabSeen } from './lib/tabSeen'
 import { PACKED_VERSION, SEARCH_BAR_VERSION, settingsAfterUpdate } from './lib/appearance'
 import { REVEAL_SPLIT, firstRunArm, type FirstRunArm } from './lib/revealPlan'
+import { IS_FIREFOX, isDevBuild, isDevBuildSettled } from './lib/platform'
 
-// Service worker (0.4.0).
+// Service worker (0.4.0). In Firefox (no extension service workers) the same file runs as an event
+// page: manifest.firefox.ts lists it under background.scripts.
 // 1. On a fresh install, open a new tab so people land on Stackboard straight away: the welcome
 //    screen offers to bring in their bookmarks, and the "Keep it" hint explains Chrome's
 //    "Change back to Google?" prompt. Updates and reloads do nothing.
@@ -24,7 +27,8 @@ const REVEAL_KEY = 'stackboardReveal'
 
 // 3. (0.5.5) If the extension is removed, Chrome opens getstackboard.com/bye with our version, so
 //    people learn their bookmarks are safe and can say why they left. Set on every worker start.
-chrome.runtime.setUninstallURL(uninstallUrl(chrome.runtime.getManifest().version), () => void chrome.runtime.lastError)
+//    Firefox gets the plain address: a version is technical data, which needs the person's OK there.
+chrome.runtime.setUninstallURL(IS_FIREFOX ? UNINSTALL_PAGE : uninstallUrl(chrome.runtime.getManifest().version), () => void chrome.runtime.lastError)
 
 // Keep in sync with EARLY_KEY in src/lib/pro.ts.
 const EARLY_KEY = 'proEarly'
@@ -49,11 +53,12 @@ async function keepOldBoardLooks(previousVersion: string): Promise<void> {
   if (next) await chrome.storage.local.set({ [APPEARANCE_KEY]: next })
 }
 
-// Keep in sync with WHATS_NEW_080_KEY, WHATS_NEW_090_KEY, WHATS_NEW_097_KEY and WHATS_NEW_0915_KEY in src/components/WhatsNew.tsx.
+// Keep in sync with WHATS_NEW_080_KEY, WHATS_NEW_090_KEY, WHATS_NEW_097_KEY, WHATS_NEW_0915_KEY and WHATS_NEW_0916_KEY in src/components/WhatsNew.tsx.
 const WHATS_NEW_080_KEY = 'whatsNew080'
 const WHATS_NEW_090_KEY = 'whatsNew090'
 const WHATS_NEW_097_KEY = 'whatsNew097'
 const WHATS_NEW_0915_KEY = 'whatsNew0915'
+const WHATS_NEW_0916_KEY = 'whatsNew0916'
 
 /** 8. (0.8.0) An update from before 0.8.0 marks this computer for the 0.8.0 what's-new note. */
 async function markWhatsNew080(previousVersion: string): Promise<void> {
@@ -77,6 +82,12 @@ async function markWhatsNew097(previousVersion: string): Promise<void> {
 async function markWhatsNew0915(previousVersion: string): Promise<void> {
   if (compareVersions(previousVersion, '0.9.15') >= 0) return
   await chrome.storage.local.set({ [WHATS_NEW_0915_KEY]: { from: previousVersion, at: Date.now() } })
+}
+
+/** 14. (0.9.16) An update from before 0.9.16 marks this computer for the 0.9.16 what's-new note. */
+async function markWhatsNew0916(previousVersion: string): Promise<void> {
+  if (compareVersions(previousVersion, '0.9.16') >= 0) return
+  await chrome.storage.local.set({ [WHATS_NEW_0916_KEY]: { from: previousVersion, at: Date.now() } })
 }
 
 // Keep in sync with TRIAL and KEY in src/lib/pro.ts.
@@ -134,6 +145,7 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
     if (previousVersion) void markWhatsNew090(previousVersion).catch(() => {})
     if (previousVersion) void markWhatsNew097(previousVersion).catch(() => {})
     if (previousVersion) void markWhatsNew0915(previousVersion).catch(() => {})
+    if (previousVersion) void markWhatsNew0916(previousVersion).catch(() => {})
     return
   }
   if (reason !== chrome.runtime.OnInstalledReason.INSTALL) return
@@ -141,7 +153,7 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
   void startReverseTrial().catch(() => {})
   // Give Pro, get Pro: a friend's invite page, still open from before the install, loads again and
   // can now hand its code over (lib/refHandoff.ts).
-  void reloadRefPages().catch(() => {})
+  if (!IS_FIREFOX) void reloadRefPages().catch(() => {})
 })
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -157,6 +169,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     archiveIdleTabs(msg.afterMs).then(reply, (err) => reply({ error: String(err) }))
     return true
   }
+  // 13. (0.9.16) A tab race, from the popup or the command bar (lib/race.ts). The race and its speed can
+  //     be picked in unpacked builds only, for the tests.
+  if (msg?.type === 'race' && typeof msg.windowId === 'number') {
+    isDevBuildSettled()
+      .then((dev) => raceTabs(msg.windowId, dev ? { seed: msg.seed, pace: msg.pace } : {}))
+      .then(reply, (err) => reply({ error: err instanceof Error ? err.message : String(err) }))
+    return true
+  }
   // 6. (0.8.0) Go links, asked by the e2e suite and anything else of ours that wants the same answer.
   if (msg?.type === 'go-suggest' && typeof msg.text === 'string') {
     loadGo(!!msg.fresh).then((entries) => reply(goSuggestions(msg.text, entries)), (err) => reply({ error: String(err) }))
@@ -166,25 +186,41 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     openGo(msg.text, 'newForegroundTab', !!msg.fresh).then(reply, (err) => reply({ error: String(err) }))
     return true
   }
+  // Undo of a delete (0.9.16): written from here, so it finishes even when the tab that asked is closed.
+  if (msg?.type === UNDO_MESSAGE && msg.snapshot) {
+    recreateNode(msg.snapshot as NodeSnapshot).then(reply, (err) => reply({ error: err instanceof Error ? err.message : String(err) }))
+    return true
+  }
   // 7. (0.8.0) The e2e suite plays an update from an older version here: the same step the
-  //    update runs. Unpacked builds only (a store build always has an update_url).
-  //    `whatsNew: true` also plays the what's-new mark, which the other update tests leave out
-  //    (`whatsNew090` and, since 0.9.7, `whatsNew097`, since 0.9.15 `whatsNew0915` play those notes' marks).
-  if (msg?.type === 'e2e-updated-from' && typeof msg.previousVersion === 'string' && !('update_url' in chrome.runtime.getManifest())) {
-    Promise.all([
-      keepOldBoardLooks(msg.previousVersion),
-      msg.whatsNew === true ? markWhatsNew080(msg.previousVersion) : null,
-      msg.whatsNew090 === true ? markWhatsNew090(msg.previousVersion) : null,
-      msg.whatsNew097 === true ? markWhatsNew097(msg.previousVersion) : null,
-      msg.whatsNew0915 === true ? markWhatsNew0915(msg.previousVersion) : null,
-    ])
+  //    update runs. Unpacked builds only (a store build always has an update_url; in Firefox, a
+  //    temporary add-on: platform.ts). `whatsNew: true` also plays the what's-new mark, which the
+  //    other update tests leave out (`whatsNew090`, `whatsNew097`, `whatsNew0915` and `whatsNew0916`
+  //    play those notes' marks).
+  if (msg?.type === 'e2e-updated-from' && typeof msg.previousVersion === 'string' && (IS_FIREFOX || isDevBuild())) {
+    isDevBuildSettled()
+      .then((dev) => {
+        if (!dev) throw new Error('not a development build')
+        return Promise.all([
+          keepOldBoardLooks(msg.previousVersion),
+          msg.whatsNew === true ? markWhatsNew080(msg.previousVersion) : null,
+          msg.whatsNew090 === true ? markWhatsNew090(msg.previousVersion) : null,
+          msg.whatsNew097 === true ? markWhatsNew097(msg.previousVersion) : null,
+          msg.whatsNew0915 === true ? markWhatsNew0915(msg.previousVersion) : null,
+          msg.whatsNew0916 === true ? markWhatsNew0916(msg.previousVersion) : null,
+        ])
+      })
       .then(() => reply({ ok: true }), (err) => reply({ error: String(err) }))
     return true
   }
   // 12. (0.9.14) The e2e suite plays an install at a given moment here: the same marks the install
   //     step writes, without the new tab. Unpacked builds only.
-  if (msg?.type === 'e2e-installed-at' && typeof msg.at === 'number' && !('update_url' in chrome.runtime.getManifest())) {
-    markInstall(msg.at).then((arm) => reply({ arm, split: REVEAL_SPLIT }), (err) => reply({ error: String(err) }))
+  if (msg?.type === 'e2e-installed-at' && typeof msg.at === 'number' && (IS_FIREFOX || isDevBuild())) {
+    isDevBuildSettled()
+      .then((dev) => {
+        if (!dev) throw new Error('not a development build')
+        return markInstall(msg.at)
+      })
+      .then((arm) => reply({ arm, split: REVEAL_SPLIT }), (err) => reply({ error: String(err) }))
     return true
   }
   if (msg?.type !== 'stash' || typeof msg.windowId !== 'number') return
@@ -194,11 +230,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 // 6. (0.8.0) Shared stacks: getstackboard.com/s asks whether Stackboard is here, then adds a
 //    stack (the person confirms in a Stackboard tab) or opens its links (lib/shareWorker.ts).
-chrome.runtime.onMessageExternal.addListener(onShareMessage)
-// The thanks page after a Pro purchase hands the buyer's key over (lib/proHandoff.ts).
-chrome.runtime.onMessageExternal.addListener(onProMessage)
-// Give Pro, get Pro: getstackboard.com/r/<code> hands a friend's code over (lib/refHandoff.ts).
-chrome.runtime.onMessageExternal.addListener(onRefMessage)
+//    Firefox has no externally_connectable: no web page could reach these, only other add-ons, so
+//    nothing listens there.
+if (!IS_FIREFOX) {
+  chrome.runtime.onMessageExternal.addListener(onShareMessage)
+  // The thanks page after a Pro purchase hands the buyer's key over (lib/proHandoff.ts).
+  chrome.runtime.onMessageExternal.addListener(onProMessage)
+  // Give Pro, get Pro: getstackboard.com/r/<code> hands a friend's code over (lib/refHandoff.ts).
+  chrome.runtime.onMessageExternal.addListener(onRefMessage)
+}
 // Auto-archive (0.7.0): needs to know when each tab was left, because Chrome's lastAccessed only
 //    moves when a tab comes on screen (lib/tabSeen.ts). Session storage, this computer only, and
 //    since 0.8.0 only while auto-archive is on: for everyone else a tab switch writes nothing.
@@ -249,9 +289,14 @@ async function openGo(text: string, disposition: string, fresh = false): Promise
   return { url }
 }
 
-chrome.omnibox?.setDefaultSuggestion({ description: 'Open the Stackboard link that best matches <match>%s</match>, or search the web for it' })
+// Firefox shows descriptions as plain text (no <match> styling, no %s), so they go there without markup.
+const omniboxSuggestions = (text: string, entries: GoEntry[]) => {
+  const s = goSuggestions(text, entries)
+  return IS_FIREFOX ? s.map((x) => ({ ...x, description: plainDescription(x.description) })) : s
+}
+chrome.omnibox?.setDefaultSuggestion({ description: defaultGoDescription(IS_FIREFOX) })
 chrome.omnibox?.onInputChanged.addListener((text, suggest) => {
-  void loadGo().then((entries) => suggest(goSuggestions(text, entries)), () => suggest([]))
+  void loadGo().then((entries) => suggest(omniboxSuggestions(text, entries)), () => suggest([]))
 })
 chrome.omnibox?.onInputEntered.addListener((text, disposition) => {
   void openGo(text, disposition).catch(() => {})

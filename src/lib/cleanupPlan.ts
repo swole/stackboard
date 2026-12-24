@@ -2,6 +2,7 @@ import { isImportableUrl, plural, PATH_SEPARATOR } from './importPlan'
 import { parseSpaceTitle } from './icon'
 import { todoIdFromUrl } from './todoPlan'
 import { isStackMarker } from './stackStylePlan'
+import { isSeparator } from './folderPlan'
 
 // "Clean up your board" (Pro, 0.7.1): which links are duplicates, which look unused, and how a
 // failed reachability check reads. Pure, so tests/unit.test.ts covers every rule; the bookmark
@@ -67,6 +68,8 @@ interface LinkNode {
   dateAdded?: number
   dateLastUsed?: number
   children?: LinkNode[]
+  /** Firefox: 'bookmark', 'folder' or 'separator' (whose url is "data:"). */
+  type?: string
 }
 
 /**
@@ -78,7 +81,7 @@ interface LinkNode {
 export function boardLinks(root: LinkNode): CleanLink[] {
   const out: CleanLink[] = []
   const byIndex = (a: LinkNode, b: LinkNode) => (a.index ?? 0) - (b.index ?? 0)
-  const kids = (n: LinkNode, links: boolean) => (n.children ?? []).filter((c) => !!c.url === links).sort(byIndex)
+  const kids = (n: LinkNode, links: boolean) => (n.children ?? []).filter((c) => !isSeparator(c) && !!c.url === links).sort(byIndex)
   for (const space of kids(root, false)) {
     const { emoji, name } = parseSpaceTitle(space.title)
     const walk = (node: LinkNode, where: string) => {
@@ -129,6 +132,17 @@ export function findDuplicates(links: CleanLink[]): DuplicateGroup[] {
 /** Every copy after the first: what the duplicates section ticks for you. */
 export function extraCopies(groups: DuplicateGroup[]): string[] {
   return groups.flatMap((g) => g.links.slice(1).map((l) => l.id))
+}
+
+/**
+ * The ticks after the board was read again (0.9.16). Were a group left with every copy ticked, because the
+ * one being kept went away meanwhile, Remove would take the link altogether: its first copy is unticked,
+ * unless the person ticked that one themself.
+ */
+export function keepACopy(ticked: ReadonlySet<string>, groups: DuplicateGroup[], byHand: ReadonlySet<string>): Set<string> {
+  const out = new Set(ticked)
+  for (const g of groups) if (g.links.every((l) => out.has(l.id)) && !byHand.has(g.links[0].id)) out.delete(g.links[0].id)
+  return out
 }
 
 /** The last open we know of: Chrome's record or Stackboard's own, whichever is later. 0 = none. */

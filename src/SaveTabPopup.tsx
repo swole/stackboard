@@ -4,6 +4,7 @@ import type { StackableTree } from './lib/types'
 import { readTree, createBookmark } from './lib/bookmarks'
 import { planAllWindows, planWindow } from './lib/stash'
 import { useTwoStep } from './hooks/useTwoStep'
+import { RACE_MAX, RACE_MIN, raceable } from './lib/racePlan'
 import { planSelected, staysNote, type SelectionPlan, type StashPlan } from './lib/stashPlan'
 import { plural } from './lib/importPlan'
 import { allLinks } from './lib/folderPlan'
@@ -167,7 +168,7 @@ export default function SaveTabPopup() {
               onChange={(e) => setTitle(e.target.value)}
               onFocus={(e) => e.target.select()}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter' || !suggestion) return
+                if (e.nativeEvent.isComposing || e.key !== 'Enter' || !suggestion) return
                 e.preventDefault()
                 void handleSave(suggestion.stackId, suggestion.stackTitle, suggestion.spaceName)
               }}
@@ -272,6 +273,7 @@ function StashSection() {
   const [shortcut, setShortcut] = useState('')
   const [state, setState] = useState<StashState>({ kind: 'idle' })
   const [everywhere, setEverywhere] = useState<{ tabs: number; windows: number } | null>(null)
+  const [racers, setRacers] = useState(0)
   const confirm = useTwoStep(4000)
 
   useEffect(() => {
@@ -281,6 +283,7 @@ function StashSection() {
       if (typeof win.id !== 'number') return
       setWindowId(win.id)
       setPlan(await planWindow(win.id))
+      setRacers(raceable(await chrome.tabs.query({ windowId: win.id })).length)
       const commands = await chrome.commands.getAll()
       setShortcut(commands.find((c) => c.name === 'stash-window')?.shortcut ?? '')
       const all = await planAllWindows()
@@ -308,6 +311,21 @@ function StashSection() {
       const res = await chrome.runtime.sendMessage({ type: 'bankruptcy' })
       if (res?.error) setState({ kind: 'error', message: res.error })
       else setState({ kind: 'saved', saved: res?.saved ?? 0 })
+    } catch (err) {
+      setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  /** Can't decide which tab to close: they race for it, and last place is saved and closed (lib/race.ts). */
+  const race = async () => {
+    setState({ kind: 'busy' })
+    // Chrome closes this popup when the race's page comes up; Firefox would leave it lying over the race.
+    chrome.tabs.onActivated.addListener(() => window.close())
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'race', windowId })
+      if (res?.error) setState({ kind: 'error', message: res.error })
+      else if (res?.busy) setState({ kind: 'error', message: 'a race is already on' })
+      else setState({ kind: 'idle' })
     } catch (err) {
       setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -365,7 +383,17 @@ function StashSection() {
                 : `Declare tab bankruptcy: stash all ${plural(everywhere.tabs, 'tab')}${everywhere.windows > 1 ? ` in ${plural(everywhere.windows, 'window')}` : ''}`}
             </button>
           )}
-          {state.kind === 'error' && <p className="mt-2 text-xs text-danger">Stash failed: {state.message}</p>}
+          {racers >= RACE_MIN && (
+            <button
+              data-race
+              onClick={() => void race()}
+              disabled={state.kind === 'busy'}
+              className="mt-1.5 block text-left text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-fg disabled:opacity-50"
+            >
+              Race {Math.min(racers, RACE_MAX)} tabs: last place gets saved and closed
+            </button>
+          )}
+          {state.kind === 'error' && <p className="mt-2 text-xs text-danger">That didn't work: {state.message}</p>}
         </>
       )}
     </section>

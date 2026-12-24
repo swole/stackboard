@@ -1,4 +1,4 @@
-import type { BackupFolder, Bookmark, BookmarkBackup, Folder, Space, Stack, StackableTree } from './types'
+import type { BackupFolder, BackupTodo, Bookmark, BookmarkBackup, Folder, Hidden, Space, Stack, StackableTree } from './types'
 import { parseSpaceTitle } from './icon'
 import { batchFlags } from './fresh'
 import { todoIdFromUrl } from './todoPlan'
@@ -20,6 +20,8 @@ export interface TreeNode {
   url?: string
   index?: number
   dateAdded?: number
+  /** Firefox: 'bookmark', 'folder' or 'separator'. A separator carries the url "data:" there. */
+  type?: string
   children?: TreeNode[]
 }
 
@@ -27,11 +29,13 @@ export interface TreeNode {
 export type Container = Stack | Folder
 
 const byIndex = (a: TreeNode, b: TreeNode) => (a.index ?? 0) - (b.index ?? 0)
-const isFolder = (n: TreeNode) => !n.url
+/** Firefox's separators (Library > New Separator) are neither folders nor links: the board leaves them out. */
+export const isSeparator = (n: { type?: string }) => n.type === 'separator'
+const isFolder = (n: TreeNode) => !n.url && !isSeparator(n)
 
 /** A folder's links in order, each with its index among all the folder's children. To-do and colour markers aren't links. */
 function linksIn(node: TreeNode): Bookmark[] {
-  const sorted = (node.children ?? []).filter((c) => !!c.url && !todoIdFromUrl(c.url) && !isStackMarker(c.url)).sort(byIndex)
+  const sorted = (node.children ?? []).filter((c) => !!c.url && !isSeparator(c) && !todoIdFromUrl(c.url) && !isStackMarker(c.url)).sort(byIndex)
   const batch = batchFlags(sorted.map((b) => b.dateAdded))
   return sorted.map((b, i) => ({
     id: b.id,
@@ -43,6 +47,9 @@ function linksIn(node: TreeNode): Bookmark[] {
     batch: batch[i],
   }))
 }
+
+/** The to-do lists whose marker sits straight in this folder. */
+const listsIn = (node: TreeNode): string[] => (node.children ?? []).flatMap((c) => todoIdFromUrl(c.url) ?? [])
 
 /** Every to-do marker below a node, however deep: a list can be moved inside another stack. */
 function markersIn(node: TreeNode): string[] {
@@ -57,13 +64,28 @@ function foldersIn(node: TreeNode): Folder[] {
   return (node.children ?? [])
     .filter(isFolder)
     .sort(byIndex)
-    .map((f) => ({ id: f.id, title: f.title, parentId: node.id, bookmarks: linksIn(f), folders: foldersIn(f) }))
+    .map((f) => {
+      const [todoId, ...lists] = listsIn(f)
+      return { id: f.id, title: f.title, parentId: node.id, bookmarks: linksIn(f), folders: foldersIn(f), ...(todoId ? { todoId } : {}), ...(lists.length ? { lists } : {}) }
+    })
+}
+
+/**
+ * What a folder holds that its place on the board doesn't show; {} when that's nothing. A to-do stack
+ * shows its first list and none of its folders; the root and a space show their folders and no list.
+ */
+function hiddenIn(node: TreeNode, as: 'todo' | 'holder'): { hidden?: Hidden } {
+  const bookmarks = linksIn(node)
+  const folders = as === 'todo' ? foldersIn(node) : []
+  const lists = listsIn(node).slice(as === 'todo' ? 1 : 0)
+  if (!bookmarks.length && !folders.length && !lists.length) return {}
+  return { hidden: { bookmarks, ...(folders.length ? { folders } : {}), ...(lists.length ? { lists } : {}) } }
 }
 
 /**
  * The Stackboard root folder as the board: space folders, the stack folders in them, and every
  * folder below a stack as a folder inside it. Links straight in the root or in a space folder have
- * no stack and are left out.
+ * no stack: the board leaves them out, and `hidden` keeps them for the delete dialog and the backups.
  */
 export function mapTree(root: TreeNode): StackableTree {
   const spaces: Space[] = (root.children ?? [])
@@ -88,6 +110,7 @@ export function mapTree(root: TreeNode): StackableTree {
               todo: { id: todoIdFromUrl(marker.url)!, anchorId: marker.id },
               ...(color ? { color } : {}),
               ...(typeof stackNode.index === 'number' ? { index: stackNode.index } : {}),
+              ...hiddenIn(stackNode, 'todo'),
             }
           }
           const folders = foldersIn(stackNode)
@@ -108,9 +131,10 @@ export function mapTree(root: TreeNode): StackableTree {
         emoji: parsed.emoji,
         stacks,
         ...(typeof spaceNode.index === 'number' ? { index: spaceNode.index } : {}),
+        ...hiddenIn(spaceNode, 'holder'),
       }
     })
-  return { rootId: root.id, rootDateAdded: root.dateAdded, spaces, todoIds: markersIn(root) }
+  return { rootId: root.id, rootDateAdded: root.dateAdded, spaces, todoIds: markersIn(root), ...hiddenIn(root, 'holder') }
 }
 
 /**
@@ -124,7 +148,7 @@ export function liveTodoIds(tree: StackableTree): string[] {
 
 // ---------- Walks ----------
 
-type Holder = { bookmarks: Bookmark[]; folders?: Folder[] }
+type Holder = { bookmarks: Bookmark[]; folders?: Folder[]; todoId?: string; lists?: string[] }
 
 /** Every link in a stack or folder, the folders inside included: its own links first, then each folder's. */
 export function allLinks(c: Holder): Bookmark[] {
@@ -179,11 +203,26 @@ export function holderOf(tree: { spaces: readonly Space[] } | null, bookmarkId: 
   return null
 }
 
+/** Links in a space that the board doesn't show: in no stack, or in a to-do stack's folder. */
+export function hiddenLinks(space: Space): number {
+  return [space, ...space.stacks].reduce((n, x) => n + (x.hidden ? allLinks(x.hidden).length : 0), 0)
+}
+
+/** To-do lists in a holder that no card shows as a list, in its folders too. */
+const listCount = (c: Holder): number => [c, ...walkFolders(c)].reduce((n, x) => n + (x.todoId ? 1 : 0) + (x.lists?.length ?? 0), 0)
+
+/** The same for a space's to-do lists: the ones that aren't a to-do stack of their own. */
+export function hiddenLists(space: Space): number {
+  return [space.hidden, ...space.stacks.map((s) => (s.todo ? s.hidden : s))].reduce((n, x) => n + (x ? listCount(x) : 0), 0)
+}
+
 /** "4 links", or "2 folders, 9 links" when it holds folders: what a delete takes with it. */
 export function contentsLabel(c: Holder): string {
   const folders = walkFolders(c).length
   const links = plural(allLinks(c).length, 'link')
-  return folders ? `${plural(folders, 'folder')}, ${links}` : links
+  // Lists moved inside a stack go with it too (0.9.16).
+  const lists = listCount(c)
+  return [...(folders ? [plural(folders, 'folder')] : []), links, ...(lists ? [plural(lists, 'to-do list')] : [])].join(', ')
 }
 
 /**
@@ -222,22 +261,61 @@ export function setFolderOpen(list: readonly string[], id: string, open: boolean
 
 // ---------- Backups ----------
 
-type BackupStack = BookmarkBackup['spaces'][number]['stacks'][number]
+type BackupSpace = BookmarkBackup['spaces'][number]
+type BackupStack = BackupSpace['stacks'][number]
+/** Every to-do list's items, by list id. */
+type TodoItems = ReadonlyMap<string, BackupTodo[]>
 type BackupLink = { title: string; url: string }
 
 const linkOf = (b: Bookmark): BackupLink => ({ title: b.title, url: b.url })
 
-function backupFolders(folders: readonly Folder[] = []): BackupFolder[] {
+/** Lists no card shows, each as a to-do stack (or a folder) of its own. */
+const backupLists = (name: string, ids: readonly string[] = [], items?: TodoItems) =>
+  items ? ids.map((id) => ({ name: name || 'To-do list', bookmarks: [] as BackupLink[], todo: items.get(id) ?? [] })) : []
+
+function backupFolders(folders: readonly Folder[] = [], items?: TodoItems): BackupFolder[] {
   return folders.map((f) => {
-    const inner = backupFolders(f.folders)
-    return { name: f.title, bookmarks: f.bookmarks.map(linkOf), ...(inner.length ? { folders: inner } : {}) }
+    const inner = [...backupFolders(f.folders, items), ...backupLists(f.title, f.lists, items)]
+    return {
+      name: f.title,
+      bookmarks: f.bookmarks.map(linkOf),
+      ...(inner.length ? { folders: inner } : {}),
+      ...(f.todoId && items ? { todo: items.get(f.todoId) ?? [] } : {}),
+    }
   })
 }
 
-/** A link stack as a backup keeps it: its links, then its folders, nested, and its colour (0.9.0). */
-export function backupStack(stack: Stack): BackupStack {
-  const folders = backupFolders(stack.folders)
-  return { name: stack.title, bookmarks: stack.bookmarks.map(linkOf), ...(folders.length ? { folders } : {}), ...(stack.color ? { color: stack.color } : {}) }
+/** A stack as a backup keeps it: its links, then its folders, nested, its colour (0.9.0) and, given `items`, its to-dos. */
+export function backupStack(stack: Stack, items?: TodoItems): BackupStack {
+  const from: Hidden = stack.hidden ?? stack // a to-do stack keeps its links there
+  const folders = backupFolders(from.folders, items)
+  return {
+    name: stack.title,
+    bookmarks: from.bookmarks.map(linkOf),
+    ...(folders.length ? { folders } : {}),
+    ...(stack.color ? { color: stack.color } : {}),
+    ...(stack.todo && items ? { todo: items.get(stack.todo.id) ?? [] } : {}),
+  }
+}
+
+/**
+ * The whole board as a backup keeps it. Links in no stack go in as one, last in their space, and links
+ * in no space as a space of their own (0.9.16: until then they were left out, and nothing said so).
+ * A list in no stack becomes one, under the name of the folder its marker is in.
+ */
+export function backupSpaces(tree: StackableTree, items: TodoItems): BackupSpace[] {
+  const loose = (name: string, h?: Hidden): BackupStack[] => (h?.bookmarks.length ? [{ name, bookmarks: h.bookmarks.map(linkOf) }] : [])
+  const out = tree.spaces.map((s) => ({
+    emoji: s.emoji,
+    name: s.name,
+    stacks: [
+      ...s.stacks.flatMap((st) => [backupStack(st, items), ...backupLists(st.title, st.todo && st.hidden?.lists, items)]),
+      ...loose('Links outside a stack', s.hidden),
+      ...backupLists(s.name, s.hidden?.lists, items),
+    ],
+  }))
+  if (tree.hidden) out.push({ emoji: '🔖', name: 'Links outside a space', stacks: [...loose('Links', tree.hidden), ...backupLists('', tree.hidden.lists, items)] })
+  return out
 }
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
@@ -258,6 +336,23 @@ export function countFolderLinks(folders: unknown): number {
   }, 0)
 }
 
+/** To-do lists in a backup's folders, at any depth, and their items (0.9.16). */
+export function countFolderLists(folders: unknown): { lists: number; items: number } {
+  let lists = 0
+  let items = 0
+  for (const f of list(folders)) {
+    const o = f as { todo?: unknown; folders?: unknown } | null
+    if (Array.isArray(o?.todo)) {
+      lists++
+      items += o.todo.length
+    }
+    const inside = countFolderLists(o?.folders)
+    lists += inside.lists
+    items += inside.items
+  }
+  return { lists, items }
+}
+
 /** What writing a backup needs from chrome.bookmarks (its promise API). */
 export interface CreateApi {
   create(arg: { parentId: string; title: string; url?: string }): Promise<{ id: string }>
@@ -274,32 +369,54 @@ async function writeLinks(api: CreateApi, parentId: string, links: BackupLink[],
   }
 }
 
-async function writeFolders(api: CreateApi, parentId: string, folders: unknown, onSkip?: (url: string, err: unknown) => void) {
+/** Turns a folder just made into a to-do list holding these items (bookmarks.ts: the marker, and storage.sync). */
+export type WriteTodo = (folderId: string, items: unknown[]) => Promise<void>
+
+async function writeFolders(api: CreateApi, parentId: string, folders: unknown, onSkip?: (url: string, err: unknown) => void, writeTodo?: WriteTodo) {
   for (const f of list(folders)) {
-    const o = f as { name?: unknown; bookmarks?: unknown; folders?: unknown } | null
+    const o = f as { name?: unknown; bookmarks?: unknown; folders?: unknown; todo?: unknown } | null
     if (!o || typeof o !== 'object') continue
     const node = await api.create({ parentId, title: typeof o.name === 'string' ? o.name : '' })
+    if (Array.isArray(o.todo)) await writeTodo?.(node.id, o.todo)
     await writeLinks(api, node.id, readLinks(o.bookmarks), onSkip)
-    await writeFolders(api, node.id, o.folders, onSkip)
+    await writeFolders(api, node.id, o.folders, onSkip, writeTodo)
   }
 }
 
 /**
- * Writes one backed-up link stack into a space: the stack folder, its links, then its folders and
- * theirs. Older backups have no folders. With `onSkip`, a link Chrome refuses is reported there and
- * left out (a snapshot restore); without it the error stops the import. Returns the stack's id.
+ * Writes one backed-up stack into a space: the stack folder, its to-dos, its links, then its folders
+ * and theirs. Older backups have no folders. With `onSkip`, a link the browser refuses is reported
+ * there and left out; without it the error stops the run. Returns the stack's id.
  */
 export async function writeBackupStack(
   api: CreateApi,
   spaceId: string,
   stack: BackupStack,
   onSkip?: (url: string, err: unknown) => void,
+  writeTodo?: WriteTodo,
 ): Promise<string> {
   const node = await api.create({ parentId: spaceId, title: stack.name })
+  if (Array.isArray(stack.todo)) await writeTodo?.(node.id, stack.todo)
   await writeLinks(api, node.id, readLinks(stack.bookmarks), onSkip)
-  await writeFolders(api, node.id, stack.folders, onSkip)
+  await writeFolders(api, node.id, stack.folders, onSkip, writeTodo)
   await writeStackColor(api, node.id, stack.color)
   return node.id
+}
+
+/** What an import or a restore couldn't bring back. */
+export interface LeftOut {
+  links: number
+  /** to-do lists whose items didn't fit in storage.sync */
+  lists: number
+}
+
+/** "Left out: ..." for the person, or '' when everything came back. */
+export function leftOutNote(l: LeftOut): string {
+  const parts = [
+    l.links ? `${plural(l.links, 'link')} your browser wouldn't save` : '',
+    l.lists ? `the items of ${plural(l.lists, 'to-do list')} that didn't fit in its sync storage` : '',
+  ].filter(Boolean)
+  return parts.length ? `Left out: ${parts.join(', and ')}.` : ''
 }
 
 /** A backed-up stack's colour (0.9.0) as its marker bookmark, last in the folder; nothing for a missing or unknown one. */

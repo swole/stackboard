@@ -1,4 +1,5 @@
 import { allLinks } from './folderPlan'
+import { BROWSER } from './platform'
 import { foundingNoteSettled, foundingWindow, type FoundingWindow } from './nudgePlan'
 import type { TodoItem } from './todoPlan'
 import type { Space } from './types'
@@ -31,7 +32,7 @@ export const WRAPPED_CARD_OPENS = 3
  */
 export const WRAPPED_CARD_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000
 export const WRAPPED_URL = 'getstackboard.com/wrapped'
-export const WRAPPED_TAGLINE = 'Stackboard, a free new tab for Chrome'
+export const WRAPPED_TAGLINE = `Stackboard, a free new tab for ${BROWSER}`
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 

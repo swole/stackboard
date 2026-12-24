@@ -10,14 +10,17 @@ export type RevealPhase = 'off' | 'show' | 'finish'
 
 interface RevealState {
   phase: RevealPhase
-  /** The space the reveal wrote: Undo deletes it, Done points the tidy coach at it. */
+  /** The space the reveal wrote: Undo takes it back, Done points the tidy coach at it. */
   spaceId: string | null
-  set: (patch: Partial<Pick<RevealState, 'phase' | 'spaceId'>>) => void
+  /** Everything it wrote there, so Undo leaves what was added since (0.9.16). */
+  wrote: ReadonlySet<string>
+  set: (patch: Partial<Pick<RevealState, 'phase' | 'spaceId' | 'wrote'>>) => void
 }
 
 export const useReveal = create<RevealState>((set) => ({
   phase: 'off',
   spaceId: null,
+  wrote: new Set(),
   set: (patch) => set(patch),
 }))
 

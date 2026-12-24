@@ -7,6 +7,7 @@ import { parseBookmarkTitle } from '../../lib/icon'
 import { displayTitle } from '../../lib/title'
 import { checkLinks, readBoardLinks, removeLinks } from '../../lib/cleanup'
 import { loadOpens } from '../../lib/opens'
+import { CHECK_LINKS, CONSENT_DECLINED, askConsent, consentApplies } from '../../lib/dataConsent'
 import {
   CHECK_WORDS,
   UNUSED_MS,
@@ -16,6 +17,7 @@ import {
   extraCopies,
   findDuplicates,
   findUnused,
+  keepACopy,
   lastOpened,
   locationLabel,
   looksOffline,
@@ -67,6 +69,8 @@ export function CleanupModal() {
   const [check, setCheck] = useState<CheckState>({ running: false, done: 0, total: 0, results: null, sites: null })
   const firstLoad = useRef(true)
   const abort = useRef<AbortController | null>(null)
+  /** Links the person ticked themself, as against the copies ticked for them. */
+  const byHand = useRef(new Set<string>())
 
   // Read the board again whenever it changes (a removal, an undo, another tab).
   useEffect(() => {
@@ -82,7 +86,7 @@ export function CleanupModal() {
       setSelected((prev) => {
         const kept = new Set([...prev].filter((id) => ids.has(id)))
         if (first) for (const id of extraCopies(findDuplicates(l))) kept.add(id)
-        return kept
+        return first ? kept : keepACopy(kept, findDuplicates(l), byHand.current)
       })
     })
     return () => {
@@ -103,19 +107,27 @@ export function CleanupModal() {
   }, [tab, dupes, unused, dead])
   const picked = [...selected].filter((id) => shown.has(id))
 
-  const toggle = (id: string) =>
+  const toggle = (id: string) => {
+    if (!selected.has(id)) byHand.current.add(id)
     setSelected((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
+  }
 
   const runCheck = async () => {
     if (!links) return
-    const urls = checkTargets(links)
+    // Firefox asks for its OK first, while the click is being handled; Chrome has no such prompt.
     const ctrl = new AbortController()
     abort.current = ctrl
+    if (consentApplies() && !(await askConsent(CHECK_LINKS))) {
+      useStackableStore.getState().showToast({ verb: CONSENT_DECLINED, title: '', duration: 6000 })
+      return
+    }
+    if (ctrl.signal.aborted) return // the dialog closed while Firefox was asking
+    const urls = checkTargets(links)
     setCheck({ running: true, done: 0, total: 0, results: null, sites: null })
     const { results, sites } = await checkLinks(urls, {
       signal: ctrl.signal,

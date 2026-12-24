@@ -11,6 +11,7 @@ import {
   splitDue,
   todoDueKey,
   todoKey,
+  todoMarkerUrl,
   type TodoList,
 } from './todoPlan'
 
@@ -148,7 +149,14 @@ export async function sweepOrphans(liveIds: string[], now = Date.now()): Promise
     if (key.startsWith(TODO_KEY_PREFIX)) stored[key.slice(TODO_KEY_PREFIX.length)] = parseList(value)
   }
   const seen = ((await chrome.storage.local.get(SEEN_KEY))[SEEN_KEY] as string[] | undefined) ?? []
-  const plan = planSweep(stored, liveIds, seen, now)
+  let plan = planSweep(stored, liveIds, seen, now)
+  // Not on this board: is its marker anywhere else in the browser's bookmarks? A folder moved out of the
+  // Stackboard folder keeps its items for when it comes back (0.9.16; they used to go after a week).
+  const elsewhere: string[] = []
+  for (const id of [...plan.mark, ...plan.drop]) {
+    if ((await chrome.bookmarks.search({ url: todoMarkerUrl(id) })).length) elsewhere.push(id)
+  }
+  if (elsewhere.length) plan = planSweep(stored, [...liveIds, ...elsewhere], seen, now)
   const writes: Record<string, TodoList> = {}
   for (const id of plan.mark) writes[todoKey(id)] = { ...stored[id], orphanSince: now }
   for (const id of plan.unmark) {
@@ -158,7 +166,7 @@ export async function sweepOrphans(liveIds: string[], now = Date.now()): Promise
   if (Object.keys(writes).length) await chrome.storage.sync.set(writes)
   // A dropped list takes its due days with it; due days whose list is gone (dropped by a computer
   // still on 0.7.0, which doesn't know this key) go too, unless the list is still on the board.
-  const live = new Set(liveIds)
+  const live = new Set([...liveIds, ...elsewhere])
   const orphanDue = Object.keys(all)
     .filter((k) => k.startsWith(TODO_DUE_PREFIX))
     .map((k) => k.slice(TODO_DUE_PREFIX.length))

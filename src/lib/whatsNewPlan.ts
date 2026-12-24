@@ -7,7 +7,7 @@
 
 export const WHATS_NEW_SHOWS = 3
 
-export type WhatsNewCard = '070' | '080' | '090' | '097' | '0915'
+export type WhatsNewCard = '070' | '080' | '090' | '097' | '0915' | '0916'
 
 /** A note that hasn't been answered and hasn't used up its new tabs. */
 export function stillPending(shows: number): boolean {
@@ -40,6 +40,11 @@ export function pickWhatsNew(p: {
   /** 0.9.15: updated from a version before 0.9.15. Its note takes the place of the older three. */
   updated0915?: boolean
   shows0915?: number
+  /** 0.9.16: updated from a version before 0.9.16. */
+  updated0916?: boolean
+  shows0916?: number
+  /** 0.9.16: the board has a to-do list. The 0.9.16 note is about those, so nobody else gets it. */
+  hasTodo?: boolean
   /** 0.9.15: the reveal or the welcome screen is up, so there is no board yet to try the note's items on. */
   welcoming?: boolean
   /** 0.9.15: when this computer's first new tab opened (prefs.firstSeen); unknown counts as long ago. */
@@ -50,15 +55,18 @@ export function pickWhatsNew(p: {
 }): WhatsNewCard | null {
   // The 0.7.0 card announces Pro, so someone who already bought it skips to the next one.
   if (p.early && !p.paid && !p.lockPro && stillPending(p.shows070)) return '070'
-  // The 0.9.15 note waits while someone is still new, and until then the older notes go as before it.
-  if (p.updated0915 && !p.welcoming && !newHere(p.installed ?? 0, p.now ?? 0)) return stillPending(p.shows0915 ?? 0) ? '0915' : null
+  // The 0.9.15 and 0.9.16 notes wait while someone is still new, and until then the older notes go as before.
+  const settled = !p.welcoming && !newHere(p.installed ?? 0, p.now ?? 0)
+  // The 0.9.16 note also carries a 0.9.15 note that is still pending (whatsNew0916), so one card says both.
+  if (p.updated0916 && p.hasTodo && settled && stillPending(p.shows0916 ?? 0)) return '0916'
+  if (p.updated0915 && settled) return stillPending(p.shows0915 ?? 0) ? '0915' : null
   if (p.updated097 && stillPending(p.shows097 ?? 0)) return '097'
   if (p.updated090 && !p.updated097 && stillPending(p.shows090 ?? 0)) return '090'
   if (p.updated080 && !p.updated090 && !p.updated097 && stillPending(p.shows080)) return '080'
   return null
 }
 
-/** The 0.9.7 note, word for word as the CEO wrote it (16 Nov 2026). */
+/** The 0.9.7 note, as written on 16 Nov 2026. */
 export const WHATS_NEW_097 = {
   title: 'New in 0.9.7',
   web: 'Search the web from Stackboard: when no link matches, Enter searches with your default search engine.',
@@ -87,6 +95,19 @@ export const WHATS_NEW_0915 = {
 /** The 0.9.15 note's lines: no share line under the company's import and export lock, which hides sharing. */
 export function whatsNew0915(p: { lockImportExport: boolean }): string[] {
   return p.lockImportExport ? [WHATS_NEW_0915.newTab] : [WHATS_NEW_0915.share, WHATS_NEW_0915.newTab]
+}
+
+/** The 0.9.16 note: dragging to-do items. For boards with a to-do list only. */
+export const WHATS_NEW_0916 = {
+  title: 'New in 0.9.16',
+  drag: 'Drag a to-do up or down to put your list in order.',
+  race: "Can't decide which tab to close? The toolbar button can race them: last place gets saved and closed.",
+  done: 'Got it',
+} as const
+
+/** The 0.9.16 note's lines, with the 0.9.15 ones when that note never got its answer (`missed0915`). */
+export function whatsNew0916(p: { missed0915: boolean; lockImportExport: boolean }): string[] {
+  return [WHATS_NEW_0916.drag, WHATS_NEW_0916.race, ...(p.missed0915 ? whatsNew0915(p) : [])]
 }
 
 /** The Pro line goes to people with Pro or the trial, and to early users (they saw the Pro note). */

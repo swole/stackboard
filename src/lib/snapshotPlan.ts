@@ -1,5 +1,5 @@
 import { plural } from './importPlan'
-import { countFolderLinks } from './folderPlan'
+import { countFolderLinks, countFolderLists } from './folderPlan'
 import type { BookmarkBackup } from './types'
 
 // Daily snapshots (Pro, 0.7.0): one copy of the board a day, the newest 14 kept, on this computer
@@ -89,7 +89,11 @@ export function countSpace(space: BackupSpace): Omit<SnapshotCounts, 'spaces'> {
     if (Array.isArray(st?.todo)) {
       lists++
       items += st.todo.length
-    } else links += (Array.isArray(st?.bookmarks) ? st.bookmarks.length : 0) + countFolderLinks(st?.folders) // folders inside count (0.8.0)
+    }
+    links += (Array.isArray(st?.bookmarks) ? st.bookmarks.length : 0) + countFolderLinks(st?.folders) // folders inside count (0.8.0)
+    const inside = countFolderLists(st?.folders)
+    lists += inside.lists
+    items += inside.items
   }
   return { stacks, links, lists, items }
 }

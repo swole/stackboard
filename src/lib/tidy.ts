@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { IS_EXTENSION } from './bookmarks'
 import { readLocksSettled } from './company'
+import { TIDY_FREE, TIDY_PAID, hasConsent } from './dataConsent'
 import { READY_TTL_MS, TIDY_API, readAnswer, type PlannedStack, type TidyBody, type TidyError } from './tidyPlan'
 
 // AI tidy on this computer (Pro, 0.7.1): is the server switched on, has the notice been accepted,
@@ -53,11 +54,17 @@ export async function loadReady(): Promise<boolean | null> {
   return ready
 }
 
-/** Is the server switched on? Asked at most once a day (a GET with nothing about the person in it). */
+/**
+ * Is the server switched on? Asked at most once a day (a GET with nothing about the person in it).
+ * Firefox: the request's Origin is an address of this install's own, so it waits for the person's OK to
+ * send links for Tidy. Until then nothing is asked and `ready` stays unknown, which shows the button;
+ * pressing it asks Firefox, and a server that's off answers the tidy itself.
+ */
 export async function checkReady(): Promise<boolean> {
   if (IS_EXTENSION && (await readLocksSettled()).ai) return false
   const known = await loadReady()
   if (known !== null || !IS_EXTENSION) return !!known
+  if (!(await hasConsent(TIDY_FREE))) return true
   try {
     const r = await fetch(TIDY_API, { method: 'GET', signal: AbortSignal.timeout(10_000) })
     const body = (await r.json().catch(() => null)) as { ready?: unknown } | null
@@ -129,6 +136,8 @@ export async function acceptNotice(): Promise<void> {
 export async function requestTidy(body: TidyBody): Promise<{ plan: PlannedStack[] } | { error: TidyError }> {
   const locks = await readLocksSettled()
   if (locks.ai || (body.free && locks.pro)) return { error: 'not-ready' }
+  // Firefox: only with the person's OK on record for what this sends (TidyButton asks for it first).
+  if (!(await hasConsent(body.license ? TIDY_PAID : TIDY_FREE))) return { error: 'consent' }
   let status = 0
   let data: unknown = null
   try {

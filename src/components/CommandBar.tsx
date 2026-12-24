@@ -5,6 +5,7 @@ import { commandItems, stepIndex, type CommandAction, type CommandItem } from '.
 import { recordOpen } from '../lib/opens'
 import { usePro } from '../lib/pro'
 import { hasPro } from '../lib/proPlan'
+import { RACE_MIN } from '../lib/racePlan'
 import { typingInField } from '../lib/shortcuts'
 import { useNewTab } from '../lib/newTab'
 import { openInNewTab, openLink } from '../lib/tabs'
@@ -24,7 +25,10 @@ function availableActions(): Set<CommandAction> {
   const lock = s.tree?.company?.lock
   const out = new Set<CommandAction>(['new-space', 'settings', 'cleanup'])
   if (space && !space.company && !s.todayView) out.add('new-stack')
-  if (IS_EXTENSION) out.add('stash')
+  if (IS_EXTENSION) {
+    out.add('stash')
+    out.add('race')
+  }
   if (!lock?.appearance) {
     out.add('light')
     out.add('dark')
@@ -47,11 +51,26 @@ async function stashThisWindow(): Promise<void> {
   }
 }
 
+/** A tab race in this window (lib/race.ts): last place is saved to the Stash space and closed. */
+async function raceThisWindow(): Promise<void> {
+  const store = useStackableStore.getState()
+  try {
+    const win = await chrome.windows.getCurrent()
+    const res = (await chrome.runtime.sendMessage({ type: 'race', windowId: win.id })) as { ran?: boolean; busy?: boolean; error?: string } | undefined
+    if (res?.error) store.reportError('race your tabs', new Error(res.error))
+    else if (res?.busy) store.showToast({ verb: 'A race is', title: 'already on', duration: 3000 })
+    else if (!res?.ran) store.showToast({ verb: 'A race needs', title: `${RACE_MIN} ordinary tabs in this window`, duration: 4000 })
+  } catch (err) {
+    store.reportError('race your tabs', err)
+  }
+}
+
 function runAction(id: CommandAction): void {
   const store = useStackableStore.getState()
   if (id === 'new-space') store.openModal({ kind: 'space-add' })
   else if (id === 'new-stack' && store.selectedSpaceId) store.openModal({ kind: 'stack-add', spaceId: store.selectedSpaceId })
   else if (id === 'stash') void stashThisWindow()
+  else if (id === 'race') void raceThisWindow()
   else if (id === 'settings') store.openModal({ kind: 'settings' })
   else if (id === 'light' || id === 'dark') useAppearance.getState().update({ mode: id })
   else if (id === 'cleanup') store.openModal({ kind: 'cleanup' })
@@ -119,6 +138,8 @@ export function CommandBar() {
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Mid-word on a Japanese, Chinese or Korean keyboard, Enter, Esc and the arrows are the keyboard's.
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape' || (isBarKey(e.nativeEvent) && !e.repeat)) {
       e.preventDefault()
       e.stopPropagation()

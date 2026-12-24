@@ -288,7 +288,7 @@ export function whyNotOffersPrice(p: { reason: WhyReason; now: number; lockPro?:
 
 /** What the founding offer says under "Thanks, that helps." (0.9.4); 31 Dec is FOUNDING_ENDS in Singapore time. */
 export const WHY_PRICE_OFFER = {
-  line: `Here's a founding offer: Pro for life for ${LIFETIME_OFFER_PRICE} (usually ${LIFETIME_PRICE}), until 31 Dec.`,
+  line: `Here's a founding offer: Pro for life for ${LIFETIME_OFFER_PRICE} (usually ${LIFETIME_PRICE}), until 31 Dec, Singapore time.`,
   button: `Get Pro for life for ${LIFETIME_OFFER_PRICE}`,
 } as const
 
@@ -358,7 +358,7 @@ export function foundingNote(p: {
 /** What the note says; See Pro opens Settings at Stackboard Pro. */
 export const FOUNDING_NOTE = {
   title: '$2.99 a year ends on 31 Dec',
-  line: 'After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.',
+  line: 'It ends at 23:59 Singapore time. After that Pro is $9.99 a year. If you join before then, it stays $2.99 while you keep Pro.',
   button: 'See Pro',
 } as const
 

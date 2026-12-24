@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Modal, PrimaryButton, SecondaryButton, TextInput, Label } from './Modal'
 import { createBookmark, updateBookmark } from '../../lib/bookmarks'
+import { normalizeLinkUrl } from '../../lib/linkUrl'
 import { useStackableStore } from '../../store/useStackableStore'
 
 interface Props {
@@ -17,15 +18,6 @@ function hostnameOf(url: string): string {
   } catch {
     return url
   }
-}
-
-function normalizeUrl(input: string): string {
-  const trimmed = input.trim()
-  if (!trimmed) return trimmed
-  if (/^https?:\/\//i.test(trimmed)) return trimmed
-  if (/^chrome:\/\//i.test(trimmed)) return trimmed
-  if (/^file:\/\//i.test(trimmed)) return trimmed
-  return `https://${trimmed}`
 }
 
 export function BookmarkFormModal({
@@ -45,13 +37,15 @@ export function BookmarkFormModal({
 
   const onUrlBlur = () => {
     if (!title.trim() && url.trim()) {
-      setTitle(hostnameOf(normalizeUrl(url)))
+      setTitle(hostnameOf(normalizeLinkUrl(url)))
     }
   }
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const u = normalizeUrl(url)
+    if (submitting) return
+    // An address nobody touched is saved as it was, so a rename never changes the link (0.9.16).
+    const u = mode === 'edit' && url === initialUrl ? url : normalizeLinkUrl(url)
     if (!u) return
     const t = title.trim() || hostnameOf(u)
     setSubmitting(true)
@@ -102,6 +96,8 @@ export function BookmarkFormModal({
             placeholder="Auto from hostname if blank"
           />
         </div>
+        {/* With two fields, Enter needs a submit button inside the form; Add and Save sit in the footer (0.9.16). */}
+        <button type="submit" className="hidden" disabled={!url.trim() || submitting} />
       </form>
     </Modal>
   )

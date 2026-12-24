@@ -5,6 +5,7 @@ import { ImportPanel, useImportSources } from './ImportPanel'
 import type { ImportSource } from '../lib/importChrome'
 import { LazyArcImport as ArcImport } from './ArcImportLazy'
 import { StarterPacks } from './StarterPacks'
+import { BOOKMARKS, BROWSER, OTHER_BOOKMARKS } from '../lib/platform'
 import { Segmented } from './modals/Modal'
 
 const delay = (ms: number): CSSProperties => ({ animationDelay: `${ms}ms` })
@@ -26,7 +27,7 @@ export function ImportFromSwitch({ value, onChange }: { value: ImportFrom; onCha
       value={value}
       onChange={onChange}
       options={[
-        { value: 'chrome', label: 'From Chrome' },
+        { value: 'chrome', label: `From ${BROWSER}` },
         { value: 'arc', label: 'From Arc' },
       ]}
     />
@@ -63,8 +64,8 @@ export function Welcome({ sources: given, lead = 'import' }: { sources?: ImportS
           Welcome to Stackboard
         </h2>
         <p className="rise on-wallpaper mt-2 max-w-lg text-[15px] leading-relaxed text-muted" style={delay(150)}>
-          Your new tab, sorted into spaces of link stacks. Everything is saved as ordinary Chrome
-          bookmarks, so it syncs with Chrome and works offline.
+          Your new tab, sorted into spaces of link stacks. Everything is saved as ordinary {BROWSER}{' '}
+          {BOOKMARKS}, so it syncs with {BROWSER} and works offline.
         </p>
 
         {sources === null && <div className="mt-8 h-44 animate-pulse rounded-2xl bg-card/60" />}
@@ -121,7 +122,7 @@ export function Welcome({ sources: given, lead = 'import' }: { sources?: ImportS
         )}
 
         <p className="rise on-wallpaper mt-12 text-xs text-muted" style={{ ...delay(390), ...at(4) }}>
-          Saved under Other bookmarks › Stackboard. No account, and your bookmarks stay in your browser.
+          Saved under {OTHER_BOOKMARKS} › Stackboard. No account, and your bookmarks stay in your browser.
         </p>
       </div>
     </div>

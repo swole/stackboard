@@ -2,6 +2,7 @@ import type { Space } from './types'
 import type { ProState } from './proPlan'
 import { allLinks, walkFolders } from './folderPlan'
 import { plural } from './importPlan'
+import { isStackMarker } from './stackStylePlan'
 
 // AI tidy (Pro, 0.7.1): the pure half, unit-tested in tests/unit.test.ts. Which links a "Tidy this
 // space" run sends, how the server's answer is checked and read, which planned stacks match a stack
@@ -212,7 +213,8 @@ export function flattenNote(n: number): string | null {
     : `${plural(n, 'folder')} inside stacks get flattened into the new stacks; Undo puts them back.`
 }
 
-export type TidyError = 'pro' | 'cap' | 'free-cap' | 'busy' | 'not-ready' | 'refused' | 'too-many' | 'answer'
+/** `consent` (Firefox port): Firefox's OK for sending the space was declined, so nothing went out. */
+export type TidyError = 'pro' | 'cap' | 'free-cap' | 'busy' | 'not-ready' | 'refused' | 'too-many' | 'answer' | 'consent'
 
 /** What went wrong, in words for the toast. */
 export const TIDY_ERRORS: Record<TidyError, string> = {
@@ -224,6 +226,7 @@ export const TIDY_ERRORS: Record<TidyError, string> = {
   refused: "Tidy couldn't sort this space",
   'too-many': 'Tidy works on up to 600 links at a time',
   answer: "Couldn't read the answer, try again in a moment",
+  consent: 'Nothing was sent: Firefox needs your OK first. Try again and choose Allow.',
 }
 
 /**
@@ -275,6 +278,8 @@ export interface TidyRecord {
   created: string[]
   /** emptied stacks and folders that were removed */
   removed: string[]
+  /** colour markers (stackStylePlan.ts) that went with an emptied stack (0.9.16) */
+  markers?: { id: string; stackId: string; title: string; url: string }[]
   /** links (and reused stacks) that left the space between the preview and Apply: left alone */
   skipped?: string[]
 }
@@ -366,15 +371,25 @@ export async function runApply(api: BookmarksApi, spaceId: string, plan: Planned
     await api.remove(id)
     rec.removed.push(id)
   }
-  // True when all that's left below is folders recorded at the start, with no bookmark in them.
+  // True when all that's left below is folders recorded at the start, with no bookmark in them. A stack's
+  // colour is a bookmark too, but nobody's link: until 0.9.16 it kept every emptied coloured stack.
   const onlyEmptyFolders = async (id: string): Promise<boolean> => {
-    for (const k of await api.getChildren(id)) if (k.url || !had.has(k.id) || !(await onlyEmptyFolders(k.id))) return false
+    for (const k of await api.getChildren(id)) {
+      if (isStackMarker(k.url)) continue
+      if (k.url || !had.has(k.id) || !(await onlyEmptyFolders(k.id))) return false
+    }
     return true
   }
   // A stack the moves emptied of every link goes, along with the empty folders left in it (those
   // that were empty before too), innermost first and recorded, so Undo makes them again.
   const removeAll = async (id: string): Promise<void> => {
-    for (const k of await api.getChildren(id)) if (!k.url) await removeAll(k.id)
+    for (const k of await api.getChildren(id)) {
+      if (!k.url) await removeAll(k.id)
+      else if (isStackMarker(k.url)) {
+        await api.remove(k.id)
+        ;(rec.markers ??= []).push({ id: k.id, stackId: id, title: k.title, url: k.url })
+      }
+    }
     await api.remove(id)
     rec.removed.push(id)
   }
@@ -400,6 +415,11 @@ export async function runUndo(api: BookmarksApi, rec: TidyRecord): Promise<Map<s
   for (const s of rec.stacks) {
     if (!removed.has(s.id)) continue
     remade.set(s.id, (await api.create({ parentId: s.parentId ? now(s.parentId) : rec.spaceId, title: s.title })).id)
+  }
+  for (const m of rec.markers ?? []) {
+    // Its stack is re-made by now, or still there because Apply stopped before removing it.
+    const made = await api.create({ parentId: now(m.stackId), title: m.title, url: m.url }).catch(() => null)
+    if (made) remade.set(m.id, made.id)
   }
   // Each child goes back after the ones already placed. A link Apply left alone (it moved away while
   // the run went on) stays where it went, and one deleted since is passed over; neither leaves a gap.

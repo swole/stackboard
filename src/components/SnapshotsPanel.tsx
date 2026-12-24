@@ -17,7 +17,7 @@ import {
   type Snapshot,
 } from '../lib/snapshotPlan'
 import { downloadJson } from '../lib/tabs'
-import { backupStack } from '../lib/folderPlan'
+import { backupStack, leftOutNote } from '../lib/folderPlan'
 import type { BookmarkBackup } from '../lib/types'
 import { useStackableStore } from '../store/useStackableStore'
 
@@ -79,8 +79,11 @@ export function SnapshotsPanel({ canTake = true }: { canTake?: boolean }) {
     }
     setBusy(true)
     let ids: string[] = []
+    let left = ''
     try {
-      ids = which === 'all' ? await restoreAll(snap) : [await restoreSpace(snap, which)]
+      const back = which === 'all' ? await restoreAll(snap) : await restoreSpace(snap, which)
+      ids = back.ids
+      left = leftOutNote(back.left)
     } catch (err) {
       store.reportError(`restore ${title}`, err)
     }
@@ -90,7 +93,7 @@ export function SnapshotsPanel({ canTake = true }: { canTake?: boolean }) {
     if (!ids.length) return
     store.selectSpace(ids[0])
     store.flashItem(ids[0])
-    store.showToast({ verb: 'Restored', title, detail, duration: 4000 })
+    store.showToast({ verb: 'Restored', title, detail, duration: left ? 12_000 : 4000, ...(left ? { note: { text: left } } : {}) })
   }
 
   if (!canTake && (!snaps || snaps.length === 0)) return null

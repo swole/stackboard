@@ -7,7 +7,7 @@ import { hasPro, keepsTodoFree } from '../lib/proPlan'
 import { IS_EXTENSION } from '../lib/bookmarks'
 import { visit } from '../lib/onboarding'
 import { prefs } from '../lib/prefs'
-import { WHATS_NEW_0915, WHATS_NEW_097, pickWhatsNew, proNoteText, showProLine, stillPending, whatsNew080, whatsNew090, whatsNew0915, whatsNew097, type WhatsNewCard } from '../lib/whatsNewPlan'
+import { WHATS_NEW_0915, WHATS_NEW_0916, WHATS_NEW_097, pickWhatsNew, proNoteText, showProLine, stillPending, whatsNew080, whatsNew090, whatsNew0915, whatsNew0916, whatsNew097, type WhatsNewCard } from '../lib/whatsNewPlan'
 import { useCorner } from '../lib/corner'
 
 /** chrome.storage.local, set by background.ts on an update from before 0.8.0. */
@@ -18,6 +18,17 @@ const WHATS_NEW_090_KEY = 'whatsNew090'
 const WHATS_NEW_097_KEY = 'whatsNew097'
 /** chrome.storage.local, set by background.ts on an update from before 0.9.15. */
 const WHATS_NEW_0915_KEY = 'whatsNew0915'
+/** chrome.storage.local, set by background.ts on an update from before 0.9.16. */
+const WHATS_NEW_0916_KEY = 'whatsNew0916'
+
+interface Updated {
+  u080: boolean
+  u090: boolean
+  u097: boolean
+  u0915: boolean
+  u0916: boolean
+}
+const NOT_UPDATED: Updated = { u080: false, u090: false, u097: false, u0915: false, u0916: false }
 
 /**
  * The what's-new notes: the Pro note (0.7.0, Pro lives in Settings plus
@@ -33,18 +44,20 @@ export function WhatsNew({ welcoming }: { welcoming: boolean }) {
   // 0.9.6: the company policy has answered (corner.ts); no note decides before that.
   const settled = useCorner((s) => s.locks !== null)
   const [card, setCard] = useState<WhatsNewCard | null>(null)
-  const [updated, setUpdated] = useState<{ u080: boolean; u090: boolean; u097: boolean; u0915: boolean } | null>(IS_EXTENSION ? null : { u080: false, u090: false, u097: false, u0915: false })
+  const [updated, setUpdated] = useState<Updated | null>(IS_EXTENSION ? null : NOT_UPDATED)
   // 0.9.0: whether this person's 0.8.0 note was still waiting when the 0.9.0 one took its place.
   const [missed080, setMissed080] = useState(false)
+  // 0.9.16: the same for the 0.9.15 note, whose lines the 0.9.16 one then carries.
+  const [missed0915, setMissed0915] = useState(false)
   const shownHere = useRef(false)
 
   useEffect(() => {
     if (!IS_EXTENSION) return
     let live = true
     chrome.storage.local
-      .get([WHATS_NEW_080_KEY, WHATS_NEW_090_KEY, WHATS_NEW_097_KEY, WHATS_NEW_0915_KEY])
-      .then((got) => live && setUpdated({ u080: !!got[WHATS_NEW_080_KEY], u090: !!got[WHATS_NEW_090_KEY], u097: !!got[WHATS_NEW_097_KEY], u0915: !!got[WHATS_NEW_0915_KEY] }))
-      .catch(() => live && setUpdated({ u080: false, u090: false, u097: false, u0915: false }))
+      .get([WHATS_NEW_080_KEY, WHATS_NEW_090_KEY, WHATS_NEW_097_KEY, WHATS_NEW_0915_KEY, WHATS_NEW_0916_KEY])
+      .then((got) => live && setUpdated({ u080: !!got[WHATS_NEW_080_KEY], u090: !!got[WHATS_NEW_090_KEY], u097: !!got[WHATS_NEW_097_KEY], u0915: !!got[WHATS_NEW_0915_KEY], u0916: !!got[WHATS_NEW_0916_KEY] }))
+      .catch(() => live && setUpdated(NOT_UPDATED))
     return () => {
       live = false
     }
@@ -63,6 +76,9 @@ export function WhatsNew({ welcoming }: { welcoming: boolean }) {
       shows097: prefs.whatsNew097Shows(),
       updated0915: updated.u0915,
       shows0915: prefs.whatsNew0915Shows(),
+      updated0916: updated.u0916,
+      shows0916: prefs.whatsNew0916Shows(),
+      hasTodo: (useStackableStore.getState().tree?.todoIds?.length ?? 0) > 0,
       welcoming,
       installed: visit.firstSeen,
       now: Date.now(),
@@ -75,7 +91,12 @@ export function WhatsNew({ welcoming }: { welcoming: boolean }) {
     // 0.9.0: one corner card at a time; the trial-end recap may have it on this tab.
     if (!useCorner.getState().claim('whatsNew')) return
     if (pick === '070') prefs.setWhatsNewShows(prefs.whatsNewShows() + 1)
-    else if (pick === '0915') prefs.setWhatsNew0915Shows(prefs.whatsNew0915Shows() + 1)
+    else if (pick === '0916') {
+      const missed = updated.u0915 && stillPending(prefs.whatsNew0915Shows())
+      setMissed0915(missed)
+      if (missed) prefs.setWhatsNew0915Shows(prefs.whatsNew0915Shows() + 1)
+      prefs.setWhatsNew0916Shows(prefs.whatsNew0916Shows() + 1)
+    } else if (pick === '0915') prefs.setWhatsNew0915Shows(prefs.whatsNew0915Shows() + 1)
     else if (pick === '097') prefs.setWhatsNew097Shows(prefs.whatsNew097Shows() + 1)
     else if (pick === '090') {
       setMissed080(updated.u080 && stillPending(prefs.whatsNew080Shows()))
@@ -93,6 +114,7 @@ export function WhatsNew({ welcoming }: { welcoming: boolean }) {
   if (card === '090') return <Note090 onClose={done} missed080={missed080} />
   if (card === '097') return <Note097 onClose={done} />
   if (card === '0915') return <Note0915 onClose={done} />
+  if (card === '0916') return <Note0916 onClose={done} missed0915={missed0915} />
   return null
 }
 
@@ -214,7 +236,7 @@ function Note080({ onClose }: { onClose: () => void }) {
 
 /**
  * 0.9.7: web search, the search bar (offered with a button while it's off, since people updating keep
- * it off) and Arc import, in the CEO's words. Updates from before 0.9.7 only; it takes the place of
+ * it off) and Arc import. Updates from before 0.9.7 only; it takes the place of
  * the older notes.
  */
 function Note097({ onClose }: { onClose: () => void }) {
@@ -275,6 +297,31 @@ function Note0915({ onClose }: { onClose: () => void }) {
       <div className="mt-3 flex gap-2">
         <button onClick={close} className={PRIMARY}>
           {WHATS_NEW_0915.done}
+        </button>
+      </div>
+    </Card>
+  )
+}
+
+/** 0.9.16: to-do items drag up and down. Boards with a to-do list only; it carries the 0.9.15 lines when that note is still pending. */
+function Note0916({ onClose, missed0915 }: { onClose: () => void; missed0915: boolean }) {
+  // 0.9.6: the locks the note was decided with: the policy's real answer.
+  const lock = useCorner((s) => s.locks)
+  const close = () => {
+    prefs.setWhatsNew0916Shows(-1)
+    if (missed0915) prefs.setWhatsNew0915Shows(-1)
+    onClose()
+  }
+  return (
+    <Card data="data-whats-new-0916" title={WHATS_NEW_0916.title} onClose={close}>
+      <ul className="mt-1.5 list-disc space-y-1.5 pl-4 leading-relaxed text-muted marker:text-faint">
+        {whatsNew0916({ missed0915, lockImportExport: !!lock?.importExport }).map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      <div className="mt-3 flex gap-2">
+        <button onClick={close} className={PRIMARY}>
+          {WHATS_NEW_0916.done}
         </button>
       </div>
     </Card>

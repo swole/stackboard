@@ -10,6 +10,7 @@ import { QUICK_ICONS, STACK_COLORS, buildStackTitle, chipColors, splitStackTitle
 import { useAppearance } from '../../store/useAppearance'
 import { useStackableStore } from '../../store/useStackableStore'
 import { KeepWithPro } from '../KeepWithPro'
+import { BOOKMARKS, BROWSER } from '../../lib/platform'
 
 const EmojiPicker = lazy(() => import('emoji-picker-react'))
 // The system's own emoji (0.9.7), so opening the picker fetches nothing: the default Apple set loads
@@ -138,7 +139,7 @@ export function StackStyleModal({ stackId, title, color: savedColor }: Props) {
               </Suspense>
             </div>
           )}
-          <p className="mt-1.5 text-xs leading-relaxed text-muted">It goes before the name, in Chrome&rsquo;s bookmarks too.</p>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted">It goes before the name, in {BROWSER}&rsquo;s {BOOKMARKS} too.</p>
         </div>
 
         {colours && (
@@ -180,7 +181,7 @@ export function StackStyleModal({ stackId, title, color: savedColor }: Props) {
               )
             })}
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-muted">Chrome&rsquo;s tab group colours. Opening the stack as tabs uses it too.</p>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted">{BROWSER}&rsquo;s tab group colours. Opening the stack as tabs uses it too.</p>
           {!proOn && color !== null && (
             <div className="mt-2">
               <KeepWithPro data-stack-color-try="" text="Colours are part of Stackboard Pro. Keep this colour:" onTrial={keepColor} />

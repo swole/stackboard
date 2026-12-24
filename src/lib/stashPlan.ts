@@ -120,6 +120,16 @@ export interface Bankruptcy {
   at: number
 }
 
+/**
+ * The windows a bankruptcy takes, the one in front first. Private ones stay as they are (0.9.16): their
+ * tabs would land in synced bookmarks.
+ */
+export function bankruptcyWindows<W extends { id?: number; incognito?: boolean }>(wins: readonly W[], focusedId: number | undefined): W[] {
+  return wins
+    .filter((w) => typeof w.id === 'number' && !w.incognito)
+    .sort((a, b) => Number(b.id === focusedId) - Number(a.id === focusedId))
+}
+
 /** The window's loose-tab stack name: the first window keeps the plain label, later ones get a number. */
 export function bankruptcyStackTitle(label: string, windowIndex: number): string {
   return windowIndex === 0 ? label : `${label} (window ${windowIndex + 1})`

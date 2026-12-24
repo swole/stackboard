@@ -17,7 +17,8 @@ function firstGrapheme(s: string): string | null {
 function isLikelyEmoji(s: string): boolean {
   if (!s) return false
   // Extended_Pictographic excludes digits and basic symbols — good fit for "is this a real emoji".
-  return /\p{Extended_Pictographic}/u.test(s)
+  // Country flags (two regional indicators) and keycaps (a digit, # or * and U+20E3) aren't in it (0.9.16).
+  return /\p{Extended_Pictographic}|^\p{Regional_Indicator}{2}$|^[0-9#*]\uFE0F?\u20E3$/u.test(s)
 }
 
 export function parseSpaceTitle(rawTitle: string): { emoji: string; name: string } {

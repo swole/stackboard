@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { useStackableStore } from '../store/useStackableStore'
-import { RATING_WIN_DELAY_MS, REVIEWS_URL, installedAt, linkCount, shouldAskForRating, tidyRatingStep, visit } from '../lib/onboarding'
+import { RATING_WIN_DELAY_MS, REVIEWS_URL, installedAt, linkCount, ratingAnswered, shouldAskForRating, tidyRatingStep, visit } from '../lib/onboarding'
 import { prefs } from '../lib/prefs'
 import { openInNewTab } from '../lib/tabs'
 import { dialogOnScreen, useCorner } from '../lib/corner'
+import { STORE_NAME } from '../lib/platform'
 
 /** How often a tidy waiting for its ask looks again for a free screen (0.9.6). */
 const TIDY_POLL_MS = 500
@@ -16,7 +17,7 @@ function inputs() {
     opens: visit.opens,
     firstSeen: installedAt(visit.firstSeen, tree?.rootDateAdded),
     now: Date.now(),
-    answered: prefs.rating() !== null,
+    answered: ratingAnswered(prefs.rating(), prefs.ratingShows()),
     links: linkCount(tree),
     // School mode: the company's rating lock, from the policy's real answer (0.9.6; nothing asks before it).
     lockRating: !!useCorner.getState().locks?.rating,
@@ -36,7 +37,8 @@ function screenFree(): boolean {
 /**
  * Asks once (0.4.0), sooner since 0.4.1: after 3 days, right after something went well (an
  * import, a starter pack, a stash), or on a plain new tab once it's been opened 25 times.
- * Either answer retires it for good on this device. Ratings are how the store decides who else
+ * Either answer retires it for good on this device, and so do three new tabs with no answer (0.9.16;
+ * until then an unanswered ask covered the board on every new tab). Ratings are how the store decides who else
  * sees Stackboard.
  *
  * 0.5.3 (backlog R1): a centred card with no stars on it (nothing preselected, no reward), and a
@@ -116,6 +118,7 @@ export function RatingPrompt() {
   // 0.9.0: corner cards (the auto-archive line) wait while the ask is on screen.
   useEffect(() => {
     useCorner.getState().setRatingOpen(show)
+    if (show) prefs.bumpRatingShows()
   }, [show])
 
   useEffect(() => {
@@ -147,7 +150,7 @@ export function RatingPrompt() {
           A small favour
         </h3>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Stackboard is free, open source and made by one person. Ratings on the Chrome Web Store
+          Stackboard is free, open source and made by one person. Ratings on {STORE_NAME}{' '}
           decide whether anyone else finds it. If it has been useful to you, a rating helps a lot.
         </p>
         <div className="mt-5 flex flex-col items-center gap-2">
@@ -155,7 +158,7 @@ export function RatingPrompt() {
             onClick={() => answer('rated')}
             className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover"
           >
-            Rate on the Chrome Web Store
+            Rate on {STORE_NAME}
           </button>
           <button
             onClick={() => answer('dismissed')}

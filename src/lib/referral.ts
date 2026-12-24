@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { IS_EXTENSION } from './bookmarks'
 import { readLocksSettled } from './company'
+import { IS_FIREFOX } from './platform'
 import { usePro } from './pro'
 import {
   REF_API,
@@ -48,7 +49,7 @@ export type RefCheck = 'background' | 'open'
 
 interface RefStore {
   ready: boolean
-  /** The company's pro lock: nothing of this shows, and nothing is sent. */
+  /** The company's pro lock, or Firefox (REF_OFF): nothing of this shows, and nothing is sent. */
   locked: boolean
   secret: string | null
   friend: RefFriend | null
@@ -72,6 +73,12 @@ interface RefStore {
 }
 
 const EMPTY_DAYS: RefDays = { days: [] }
+
+/**
+ * Give Pro, get Pro is off in Firefox: the invite page hands its code over through
+ * externally_connectable, which Firefox doesn't have, and the calls would need a consent of their own.
+ */
+const REF_OFF = IS_FIREFOX
 
 async function post(body: object): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
@@ -125,7 +132,7 @@ async function ensureSecret(): Promise<string> {
 
 export const useReferral = create<RefStore>((set, get) => ({
   ready: !IS_EXTENSION,
-  locked: false,
+  locked: REF_OFF,
   secret: null,
   friend: null,
   days: EMPTY_DAYS,
@@ -278,7 +285,7 @@ export function initReferral(): void {
       const [sync, locks] = await Promise.all([chrome.storage.sync.get(Object.values(REF_KEYS)), readLocksSettled()])
       useReferral.setState({
         ready: true,
-        locked: locks.pro,
+        locked: locks.pro || REF_OFF,
         secret: readSecret(sync[REF_KEYS.secret]),
         friend: readFriend(sync[REF_KEYS.friend]),
         days: readDays(sync[REF_KEYS.days]),
@@ -288,7 +295,7 @@ export function initReferral(): void {
         seen: readSeen(sync[REF_KEYS.seen]),
       })
       // School mode: nothing is counted or sent under the company's pro lock.
-      if (locks.pro) return
+      if (locks.pro || REF_OFF) return
       await proReady()
       await exclusive(async () => {
         await countDay().catch(() => {})
@@ -316,5 +323,6 @@ export function initReferral(): void {
 
 /** School mode changed while the board is open (the board's policy refresh, as setProLock). */
 export function setReferralLock(on: boolean): void {
-  if (useReferral.getState().locked !== on) useReferral.setState({ locked: on })
+  const locked = on || REF_OFF
+  if (useReferral.getState().locked !== locked) useReferral.setState({ locked })
 }

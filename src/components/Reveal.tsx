@@ -4,9 +4,8 @@ import { useImportSources } from './ImportPanel'
 import { StackArt, Welcome } from './Welcome'
 import { BookmarkIcon } from './BookmarkIcon'
 import { MiniBoard } from './MiniBoard'
-import { createPlannedSpace, type ImportSource } from '../lib/importChrome'
+import { createPlannedSpace, nothingWritten, removeWritten, type ImportSource } from '../lib/importChrome'
 import { countPlanned } from '../lib/importPlan'
-import { deleteSpace } from '../lib/bookmarks'
 import { parseBookmarkTitle } from '../lib/icon'
 import { displayTitle } from '../lib/title'
 import { splitStackTitle } from '../lib/stackStylePlan'
@@ -99,9 +98,10 @@ function Reveal({ source, onChoose }: { source: ImportSource; onChoose: (choice:
     // The tidy coach after Done needs to know whether the free tidy is used (storage only).
     loadFreeTidy()
     try {
-      const id = await createPlannedSpace(space, (n) => setProgress(n))
+      const written = nothingWritten()
+      const id = await createPlannedSpace(space, (n) => setProgress(n), written)
       // Marked first, so nothing that waits on the reveal (the "Keep it" pill) shows while the board swaps in.
-      useReveal.getState().set({ spaceId: id })
+      useReveal.getState().set({ spaceId: id, wrote: written.ids })
       await endReveal()
       // The reveal said it already: no "Keep it" pill on the next tabs.
       void dismissKeepHint()
@@ -138,7 +138,7 @@ function Reveal({ source, onChoose }: { source: ImportSource; onChoose: (choice:
               className="pop-in inline-flex items-center gap-2 rounded-full bg-inverse px-4 py-1.5 text-sm text-on-inverse shadow-toast"
             >
               {REVEAL_COPY.keep}
-              <span className="rounded-md bg-on-inverse/10 px-1.5 py-0.5 font-semibold text-inverse-strong">Keep it</span>
+              <span className="rounded-md bg-on-inverse/10 px-1.5 py-0.5 font-semibold text-inverse-strong">{REVEAL_COPY.keepButton}</span>
             </p>
           </div>
 
@@ -252,6 +252,8 @@ export function RevealFinish() {
   const palette = useAppearance((s) => s.appearance.palette)
   const scheme = useAppearance((s) => s.scheme)
   const update = useAppearance((s) => s.update)
+  // 0.9.16: a company that manages the look (its appearance lock) keeps it here too, as in Settings.
+  const lockLooks = useStackableStore((s) => !!s.tree?.company?.lock.appearance)
   const refresh = useStackableStore((s) => s.refresh)
   const flashItem = useStackableStore((s) => s.flashItem)
   const reportError = useStackableStore((s) => s.reportError)
@@ -287,8 +289,12 @@ export function RevealFinish() {
       // as soon as the space is gone.
       await restartReveal()
       useReveal.getState().set({ phase: 'off', spaceId: null })
-      if (spaceId) await deleteSpace(spaceId)
+      // The sheet can stay up for as long as someone likes, over a board that works: what they added to
+      // it since stays (0.9.16; Undo used to take the whole space).
+      const stayed = !!spaceId && (await removeWritten(spaceId, useReveal.getState().wrote))
+      if (stayed) await endReveal()
       await refresh()
+      if (stayed) useStackableStore.getState().showToast({ verb: 'Took back', title: 'the new board', note: { text: 'What you added to it since is still here.' }, duration: 8000 })
     } catch (err) {
       reportError('undo the new board', err)
     } finally {
@@ -345,6 +351,7 @@ export function RevealFinish() {
           </div>
         </div>
 
+        {!lockLooks && (
         <div role="radiogroup" aria-label="Looks" className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-8">
           {REVEAL_LOOKS.map((l) => {
             const on = palette === l.palette && scheme === l.scheme
@@ -370,6 +377,7 @@ export function RevealFinish() {
             )
           })}
         </div>
+        )}
 
         {showTabs && (
           <div data-reveal-tabs className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-well px-4 py-3">

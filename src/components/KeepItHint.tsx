@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { IS_EXTENSION } from '../lib/bookmarks'
 import { dismissKeepHint, shouldShowKeepHint } from '../lib/onboarding'
+import { KEEP_PROMPT } from '../lib/platform'
 import { useReveal } from '../lib/reveal'
 import { REVEAL_KEY, revealDue } from '../lib/revealPlan'
 
@@ -45,8 +46,8 @@ export function KeepItHint() {
     <div role="note" data-keep-hint className="flex shrink-0 justify-center px-4 pt-3">
       <div className="pop-in flex items-center gap-3 rounded-full bg-inverse py-1.5 pl-4 pr-1.5 text-sm text-on-inverse shadow-toast ring-1 ring-on-inverse/10 ring-inset">
         <span>
-          If Chrome asks whether to keep this page, choose{' '}
-          <span className="rounded-md bg-on-inverse/10 px-1.5 py-0.5 font-semibold text-inverse-strong">Keep it</span>
+          {KEEP_PROMPT.lead}{' '}
+          <span className="rounded-md bg-on-inverse/10 px-1.5 py-0.5 font-semibold text-inverse-strong">{KEEP_PROMPT.button}</span>
         </span>
         <button
           onClick={close}

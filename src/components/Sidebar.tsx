@@ -33,6 +33,7 @@ import { useTidyAccess } from './TidyButton'
 import { useAllTodos } from '../lib/allTodos'
 import { countDue } from '../lib/duePlan'
 import { useToday } from '../lib/today'
+import { BROWSER } from '../lib/platform'
 
 /** Open to-dos due today or earlier, on every list App is following (Pro only). */
 function useDueCount(): number {
@@ -523,7 +524,7 @@ export function Sidebar() {
         <div data-company-group className="mb-2 max-h-[40vh] shrink-0 overflow-y-auto px-2">
           <div
             className="mt-1 flex items-center gap-1.5 px-1 pb-1"
-            title="Set by your company's IT team through Chrome. These spaces are read-only."
+            title={`Set by your company's IT team through ${BROWSER}. These spaces are read-only.`}
           >
             <Building2 className="h-3.5 w-3.5 shrink-0 text-muted" />
             <span className="truncate text-xs font-semibold uppercase tracking-wide text-muted">

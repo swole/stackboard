@@ -130,6 +130,11 @@ export function readPick(body: unknown, targets: FileTarget[]): Suggestion | nul
   return { ...targets[i], reason: 'ai' }
 }
 
+/** Only a web page is ever asked about (0.9.16): a file's address holds the user name and the folders. */
+export function canAskAi(url: string): boolean {
+  return /^https?:\/\//i.test(url)
+}
+
 /** What the AI pick sends: the page and the stacks as paths, in the order the answer refers to. */
 export function fileBody(page: { url: string; title: string }, targets: FileTarget[], license: { key: string; activationId: string }) {
   return {

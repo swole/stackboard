@@ -2,11 +2,13 @@ import { IS_EXTENSION } from './bookmarks'
 import { prefs } from './prefs'
 import { allLinks } from './folderPlan'
 import type { StackableTree } from './types'
+import { RATE_PAGE, STORE_PAGE } from './platform'
 
 // First-run and later-life nudges (0.4.0). Everything is counted on this device only.
 
-export const STORE_URL = 'https://chromewebstore.google.com/detail/bgcedhchngcopaefchpkbhioagknnpma'
-export const REVIEWS_URL = `${STORE_URL}/reviews`
+/** The store listing: the Chrome Web Store, or addons.mozilla.org in the Firefox build (platform.ts). */
+export const STORE_URL = STORE_PAGE
+export const REVIEWS_URL = RATE_PAGE
 export const SHARE_URL = `${STORE_URL}?utm_source=extension&utm_medium=share&utm_campaign=settings-share`
 /** Settings > Help (0.9.0). The version rides in the hash, which browsers never send to the server. */
 export const HELP_URL = 'https://getstackboard.com/support'
@@ -21,8 +23,9 @@ const DAY = 24 * 60 * 60 * 1000
 export const visit = IS_EXTENSION ? prefs.countOpen() : { opens: 0, firstSeen: Date.now() }
 
 // ---------- "Keep it" hint ----------
-// Chrome asks "Change back to Google?" the first time an extension's new tab page shows up;
-// one click on the wrong button quietly undoes the install. The background worker marks a
+// Chrome asks "Change back to Google?" the first time an extension's new tab page shows up (Firefox:
+// "Your new tab has changed", Keep Changes or Manage New Tabs); one click on the wrong button quietly
+// undoes the install. The background worker marks a
 // fresh install (FRESH_KEY), and the first few new tabs explain the prompt.
 
 export const FRESH_KEY = 'stackboardFresh'
@@ -70,6 +73,14 @@ export function linkCount(tree: StackableTree | null): number {
  */
 export function installedAt(firstSeen: number, rootDateAdded?: number): number {
   return rootDateAdded && rootDateAdded > 0 && rootDateAdded < firstSeen ? rootDateAdded : firstSeen
+}
+
+/** An ask nobody answers (the tab closed, or the address bar used instead) stops after this many new tabs (0.9.16). */
+export const RATING_MAX_SHOWS = 3
+
+/** The ask is over on this device: answered, or shown RATING_MAX_SHOWS times without an answer. */
+export function ratingAnswered(answer: string | null, shows: number): boolean {
+  return answer !== null || shows >= RATING_MAX_SHOWS
 }
 
 /**

@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Check, Crown, Gift, KeyRound, Sparkles } from 'lucide-react'
 import { PrimaryButton, SecondaryButton, TextInput } from './modals/Modal'
-import { openCheckout, usePro } from '../lib/pro'
+import { KEY_STAYS, openCheckout, usePro } from '../lib/pro'
+import { consentApplies } from '../lib/dataConsent'
 import { loadReady, refreshTidyReady, useTidy } from '../lib/tidy'
 import { FOUNDING_ENDS, PORTAL_URL, lifetimePrice, checkoutPending, hasPro, keepsTodoFree, priceLabel, proCard, type PauseReason } from '../lib/proPlan'
 import { REF_COPY, REF_DAYS, giftDayLabel, giftWaitLine, giftWaitTitle, giftWaiting, refPlanLine } from '../lib/refPlan'
@@ -52,7 +53,7 @@ function features(keepsTodo: boolean, tidy: boolean, trial: boolean): string[] {
 function priceNote(early: boolean, keepsTodo: boolean, now: number): string {
   if (early && keepsTodo) return "You've had Stackboard since before Pro, so your to-do lists stay free and Pro is $2.99 a year for as long as you keep it. Thanks for being early!"
   if (early) return "You've had Stackboard since before Pro, so Pro is $2.99 a year for as long as you keep it. Thanks for being early!"
-  if (now <= FOUNDING_ENDS) return "Founding price: $2.99 a year if you join by 31 December, and it stays $2.99 while you keep Pro. After that it's $9.99."
+  if (now <= FOUNDING_ENDS) return "Founding price: $2.99 a year if you join by 31 December, Singapore time, and it stays $2.99 while you keep Pro. After that it's $9.99."
   return 'Pro is $9.99 a year.'
 }
 
@@ -150,7 +151,7 @@ export function ProSection() {
       disabled={busy}
       data-pro-remove
     >
-      {removing.armed ? 'Click again: remove from all your computers' : 'Remove key'}
+      {removing.armed ? (KEY_STAYS ? 'Click again: remove from this computer' : 'Click again: remove from all your computers') : 'Remove key'}
     </SecondaryButton>
   )
 
@@ -254,6 +255,11 @@ export function ProSection() {
                 ? "Your receipt and the computers on your key are in Polar's customer portal."
                 : "Invoices, your card and cancelling are in Polar's customer portal."}
             </p>
+            {KEY_STAYS && (
+              <p className="mt-1 text-[11px] text-faint" data-pro-key-stays>
+                In Firefox a key works on the computer you paste it on. Paste it on your other computers too.
+              </p>
+            )}
           </div>
         )
       })()}
@@ -298,7 +304,8 @@ export function ProSection() {
                 Activate on this computer
               </PrimaryButton>
             )}
-            {(state.reason === 'device-limit' || state.reason === 'offline' || state.reason === 'checking' || state.reason === 'unknown-key') && (
+            {/* 'ended' too (0.9.16): a renewal can fail first and go through later. */}
+            {(state.reason === 'ended' || state.reason === 'device-limit' || state.reason === 'offline' || state.reason === 'checking' || state.reason === 'unknown-key') && (
               <SecondaryButton onClick={() => void check(true)} disabled={busy}>
                 {busy ? 'Checking...' : 'Check again'}
               </SecondaryButton>
@@ -307,8 +314,8 @@ export function ProSection() {
               <SecondaryButton onClick={portal}>Manage subscription</SecondaryButton>
             )}
             {/* On a sixth computer, or one removed in the portal, the key still works on the others:
-                no Remove here, it would take Pro off all of them. */}
-            {state.reason !== 'device-limit' && state.reason !== 'removed' && removeButton}
+                no Remove here, it would take Pro off all of them. Where a key stays on one computer it can go. */}
+            {(KEY_STAYS || (state.reason !== 'device-limit' && state.reason !== 'removed')) && removeButton}
           </div>
           {state.reason === 'ended' && (
             <>
@@ -386,7 +393,7 @@ export function ProSection() {
             </p>
           )}
           <ul className="mb-2 grid gap-1 text-xs text-fg">
-            {features(keepsTodo, tidyReady === true && !aiLocked, state.kind === 'trial').map((f) => (
+            {features(keepsTodo, (tidyReady === true || (tidyReady === null && consentApplies())) && !aiLocked, state.kind === 'trial').map((f) => (
               <li key={f} className="flex items-start gap-1.5">
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-text" />
                 {f}

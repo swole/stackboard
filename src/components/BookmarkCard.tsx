@@ -7,7 +7,8 @@ import { parseBookmarkTitle } from '../lib/icon'
 import { displayTitle, splitTitle } from '../lib/title'
 import { findOpenTab } from '../lib/openTabs'
 import { useNewTab } from '../lib/newTab'
-import { openLink } from '../lib/tabs'
+import { openInNewTab, openLink } from '../lib/tabs'
+import { needsTabsApi } from '../lib/linkUrl'
 import { recordOpen } from '../lib/opens'
 import { glow } from '../lib/motion'
 import { useStackableStore } from '../store/useStackableStore'
@@ -62,9 +63,25 @@ export function BookmarkCard({ bookmark, sortable: sortableProp = true, top = fa
   // "open another copy", so the browser keeps them.
   const onLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     recordOpen(bookmark.url) // every click and Enter opens it somewhere (0.7.1, clean-up's "Unused")
+    if (needsTabsApi(bookmark.url)) {
+      // chrome://, edge:// or file:// (0.9.16): the browser refuses the link itself.
+      e.preventDefault()
+      const background = e.metaKey || e.ctrlKey
+      if (background || e.shiftKey) void openInNewTab(bookmark.url, e.shiftKey)
+      else void openLink(bookmark.url, null, newTab)
+      return
+    }
     if (!isOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     void openLink(bookmark.url, useStackableStore.getState().openTabs, newTab)
+  }
+
+  const onLinkAuxClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 1) return
+    recordOpen(bookmark.url)
+    if (!needsTabsApi(bookmark.url)) return
+    e.preventDefault()
+    void openInNewTab(bookmark.url)
   }
 
   const onEdit = () => {
@@ -130,7 +147,7 @@ export function BookmarkCard({ bookmark, sortable: sortableProp = true, top = fa
         draggable={false}
         title={tooltip}
         onClick={onLinkClick}
-        onAuxClick={(e) => e.button === 1 && recordOpen(bookmark.url)}
+        onAuxClick={onLinkAuxClick}
         className={`flex items-center gap-2 rounded-lg py-2 pl-2.5 ${locked && !top ? 'pr-2.5' : 'pr-9.5'} ${grab} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus compact:py-1 ${
           isDragging ? 'invisible' : ''
         }`}

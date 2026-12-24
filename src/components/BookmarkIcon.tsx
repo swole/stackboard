@@ -18,8 +18,23 @@ export function BookmarkIcon({ emoji, title, url }: Props) {
     )
   }
   const src = faviconUrl(url, 32)
+  // No favicon API (Firefox): the monogram straight away, with nothing to resolve or fetch.
+  if (!src) return <Monogram title={title} url={url} />
   // Keyed by src so an edited URL starts a fresh check.
   return <Favicon key={src} src={src} title={title} url={url} />
+}
+
+function Monogram({ title, url }: { title: string; url: string }) {
+  const m = monogram(title, url)
+  return (
+    <span
+      aria-hidden
+      className="flex h-4 w-4 shrink-0 select-none items-center justify-center rounded-[4px] text-[10px] font-bold leading-none"
+      style={{ backgroundColor: `var(--sb-tint-${m.tint}-bg)`, color: `var(--sb-tint-${m.tint}-fg)` }}
+    >
+      {m.letter}
+    </span>
+  )
 }
 
 function Favicon({ src, title, url }: { src: string; title: string; url: string }) {
@@ -39,18 +54,7 @@ function Favicon({ src, title, url }: { src: string; title: string; url: string 
   // flashes Chrome's grey globe on its way to the monogram.
   if (!icon) return <span aria-hidden className="h-4 w-4 shrink-0" />
 
-  if (icon.generic || failed) {
-    const m = monogram(title, url)
-    return (
-      <span
-        aria-hidden
-        className="flex h-4 w-4 shrink-0 select-none items-center justify-center rounded-[4px] text-[10px] font-bold leading-none"
-        style={{ backgroundColor: `var(--sb-tint-${m.tint}-bg)`, color: `var(--sb-tint-${m.tint}-fg)` }}
-      >
-        {m.letter}
-      </span>
-    )
-  }
+  if (icon.generic || failed) return <Monogram title={title} url={url} />
 
   return (
     <img

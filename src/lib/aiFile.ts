@@ -1,13 +1,16 @@
 import { create } from 'zustand'
 import { IS_EXTENSION } from './bookmarks'
 import { readLocksSettled } from './company'
-import { fileBody, readPick, type FileTarget, type Suggestion } from './filePlan'
+import { canAskAi, fileBody, readPick, type FileTarget, type Suggestion } from './filePlan'
+import { IS_FIREFOX } from './platform'
 
 // "Let AI pick the stack" (Pro, 0.9.0): off until switched on in Settings, and only with an active
 // Pro key, since the server checks it (site/api/_lib/license.js) and a trial has none. When it's on,
 // the toolbar popup sends the page's title and address and the board's stack paths to
 // site/api/file.js and offers its pick first. Anything slow or failing falls back to the local match.
 // School mode: the company's ai lock keeps it off, whatever was switched on, and nothing asks the server.
+// Firefox: off for everyone. Firefox Add-ons wants a page's address sent only by add-ons whose main job
+// needs it, so the setting never shows there and the server is never asked (AI_PICK_OFF).
 
 export const FILE_API = 'https://getstackboard.com/api/file'
 /** sync: { on, at }. Switching it on in Settings is the consent to send pages for a pick. */
@@ -19,6 +22,9 @@ const READY_TTL_MS = 24 * 60 * 60 * 1000
 // Picks took 1.5 to 2.4 s in testing, and the first one also waits on the server's key check;
 // the popup shows its own match meanwhile, so waiting longer costs nothing.
 export const PICK_TIMEOUT_MS = 4000
+
+/** Firefox: no AI pick, no setting for it, no request about it. */
+const AI_PICK_OFF = IS_FIREFOX
 
 interface AiFileStore {
   /** null until read */
@@ -38,7 +44,7 @@ function readOn(v: unknown): boolean {
  * company's ai lock. The lock leaves the saved choice alone, so it comes back if the lock goes.
  */
 export async function loadAiFile(): Promise<boolean> {
-  if (!IS_EXTENSION) return false
+  if (!IS_EXTENSION || AI_PICK_OFF) return false
   const [got, locks] = await Promise.all([chrome.storage.sync.get(AI_FILE_KEY).catch(() => ({}) as Record<string, unknown>), readLocksSettled()])
   const on = !locks.ai && readOn(got[AI_FILE_KEY])
   useAiFile.setState({ on })
@@ -52,7 +58,7 @@ export async function setAiFile(on: boolean): Promise<void> {
 
 /** Is the server switched on? Asked at most once a day, only while Settings shows the option. */
 export async function checkAiFileReady(): Promise<boolean> {
-  if (!IS_EXTENSION || (await readLocksSettled()).ai) return false
+  if (!IS_EXTENSION || AI_PICK_OFF || (await readLocksSettled()).ai) return false
   const got = await chrome.storage.local.get(READY).catch(() => ({}) as Record<string, unknown>)
   const r = got[READY] as { ready?: unknown; at?: unknown } | undefined
   const now = Date.now()
@@ -84,7 +90,7 @@ export async function activeKey(): Promise<{ key: string; activationId: string }
 
 /** The AI's pick for this page, or null (switched off here or by the company's ai lock, no key, slow, or no stack fits). */
 export async function askAiPick(page: { url: string; title: string }, targets: FileTarget[]): Promise<Suggestion | null> {
-  if (!IS_EXTENSION || !targets.length) return null
+  if (!IS_EXTENSION || AI_PICK_OFF || !targets.length || !canAskAi(page.url)) return null
   const [on, license] = await Promise.all([loadAiFile(), activeKey()])
   if (!on || !license) return null
   try {
@@ -94,8 +100,12 @@ export async function askAiPick(page: { url: string; title: string }, targets: F
       body: JSON.stringify(fileBody(page, targets, license)),
       signal: AbortSignal.timeout(PICK_TIMEOUT_MS),
     })
-    if (res.status === 503) await chrome.storage.local.set({ [READY]: { ready: false, at: Date.now() } }).catch(() => {})
-    if (!res.ok) return null
+    if (!res.ok) {
+      // Switched off at the server; a 503 because Polar couldn't be asked says nothing about that.
+      const reason = ((await res.json().catch(() => null)) as { reason?: unknown } | null)?.reason
+      if (res.status === 503 && reason === 'not-ready') await chrome.storage.local.set({ [READY]: { ready: false, at: Date.now() } }).catch(() => {})
+      return null
+    }
     return readPick(await res.json().catch(() => null), targets)
   } catch {
     return null

@@ -1,6 +1,6 @@
 import { buildSpaceTitle } from './icon'
 import { ensureRoot } from './bookmarks'
-import { bankruptcyStackTitle, planStash, stashLabel, type Bankruptcy, type StashPlan } from './stashPlan'
+import { bankruptcyStackTitle, bankruptcyWindows, planStash, stashLabel, type Bankruptcy, type StashPlan } from './stashPlan'
 import { ARCHIVE_EVERY_MS, archiveStackTitle, isIdle, planArchive, type ArchiveTab } from './archivePlan'
 import { tabSeen } from './tabSeen'
 import { bumpStat } from './proStats'
@@ -37,13 +37,12 @@ export async function planWindow(windowId: number, label = stashLabel()): Promis
 }
 
 /**
- * Every normal window's plan, last-focused window first, for "Declare tab bankruptcy". 0.9.9: the
+ * Every normal window's plan (private ones left alone), last-focused window first, for "Declare tab bankruptcy". 0.9.9: the
  * first-run reveal names its stacks "Open tabs <date>" (`prefix`).
  */
 export async function planAllWindows(prefix = 'Tab bankruptcy'): Promise<{ windowId: number; plan: StashPlan }[]> {
   const focused = await chrome.windows.getLastFocused().catch(() => null)
-  const wins = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter((w) => typeof w.id === 'number')
-  wins.sort((a, b) => Number(b.id === focused?.id) - Number(a.id === focused?.id))
+  const wins = bankruptcyWindows(await chrome.windows.getAll({ windowTypes: ['normal'] }), focused?.id)
   const label = `${prefix} ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date())}`
   const out: { windowId: number; plan: StashPlan }[] = []
   for (const w of wins) {
@@ -65,7 +64,7 @@ async function saveStacks(spaceId: string, plans: StashPlan[]): Promise<void> {
   }
 }
 
-async function stashSpaceId(): Promise<string> {
+export async function stashSpaceId(): Promise<string> {
   const rootId = await ensureRoot()
   const kids = await chrome.bookmarks.getChildren(rootId)
   const found = kids.find((k) => !k.url && k.title === STASH_SPACE_TITLE)

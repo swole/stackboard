@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Modal, DangerButton, SecondaryButton } from './Modal'
 import { useStackableStore } from '../../store/useStackableStore'
-import { allLinks } from '../../lib/folderPlan'
+import { allLinks, hiddenLinks, hiddenLists } from '../../lib/folderPlan'
 
 interface Props {
   targetKind: 'space' | 'stack' | 'bookmark'
@@ -19,14 +19,18 @@ export function ConfirmDeleteModal({ targetKind, id, name, childCount }: Props) 
   const tree = useStackableStore((s) => s.tree)
   const removeWithUndo = useStackableStore((s) => s.removeWithUndo)
   const [submitting, setSubmitting] = useState(false)
+  const space = targetKind === 'space' ? tree?.spaces.find((s) => s.id === id) : undefined
+  // Saved straight into the space's folder, by the browser's star button say, or a list moved in the
+  // bookmark manager: the board shows no trace of them.
+  const unseen = space ? hiddenLinks(space) : 0
+  const lists = space ? hiddenLists(space) : 0
 
   const onConfirm = async () => {
     setSubmitting(true)
     let detail: string | undefined
     if (targetKind === 'space') {
-      const space = tree?.spaces.find((s) => s.id === id)
-      const links = space?.stacks.reduce((n, st) => n + allLinks(st).length, 0) ?? 0 // folders inside count (0.8.0)
-      detail = `${plural(space?.stacks.length ?? childCount, 'stack')}, ${plural(links, 'link')}`
+      const links = (space?.stacks.reduce((n, st) => n + allLinks(st).length, 0) ?? 0) + unseen // folders inside count (0.8.0)
+      detail = [plural(space?.stacks.length ?? childCount, 'stack'), plural(links, 'link'), ...(lists ? [plural(lists, 'to-do list')] : [])].join(', ')
     } else if (targetKind === 'stack') {
       detail = plural(childCount, 'link')
     }
@@ -61,6 +65,13 @@ export function ConfirmDeleteModal({ targetKind, id, name, childCount }: Props) 
         Delete <span className="font-semibold">{name || 'Untitled'}</span>?
       </p>
       {childLabel && <p className="mt-2 text-xs text-muted">{childLabel}</p>}
+      {unseen + lists > 0 && (
+        <p data-delete-unseen className="mt-2 text-xs font-medium text-danger">
+          That includes {[...(unseen ? [plural(unseen, 'link')] : []), ...(lists ? [plural(lists, 'to-do list')] : [])].join(' and ')} in this
+          space's folder that the board doesn't show. To keep {unseen + lists === 1 ? 'it, move it' : 'them, move them'} out of this space in
+          your browser's bookmark manager first.
+        </p>
+      )}
       <p className="mt-2 text-xs text-muted">You can undo this for a few seconds afterwards.</p>
     </Modal>
   )

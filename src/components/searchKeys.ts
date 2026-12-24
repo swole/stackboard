@@ -20,6 +20,7 @@ export function runWebSearch(text: string, disposition: WebDisposition): void {
  * 0.9.7). The down arrow goes to the first result row.
  */
 export function onSearchKeyDown(e: KeyboardEvent<HTMLInputElement>): void {
+  if (e.nativeEvent.isComposing) return // a word being composed: these keys are the keyboard's
   const store = useStackableStore.getState()
   if (e.key === 'Escape') {
     store.setSearch('')
@@ -34,7 +35,7 @@ export function onSearchKeyDown(e: KeyboardEvent<HTMLInputElement>): void {
     }
     return
   }
-  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+  if (e.key !== 'Enter') return
   const action = searchEnter(enterHit(store.tree, store.search), store.search, e)
   if (!action) return
   e.preventDefault()

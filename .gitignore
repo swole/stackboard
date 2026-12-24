@@ -6,3 +6,6 @@ dist/
 *.tsbuildinfo
 .DS_Store
 .vercel/
+dist-firefox
+dist-edge
+web-ext-artifacts

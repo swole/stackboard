@@ -4,6 +4,7 @@ import { ImportPanel, useImportSources } from '../ImportPanel'
 import { LazyArcImport as ArcImport } from '../ArcImportLazy'
 import { ImportFromSwitch, type ImportFrom } from '../Welcome'
 import { useStackableStore } from '../../store/useStackableStore'
+import { BOOKMARKS, BROWSER } from '../../lib/platform'
 
 /**
  * Settings > Copy from Chrome bookmarks: the welcome screen's importer for a board that has content.
@@ -23,7 +24,7 @@ export function ImportModal({ from: initial = 'chrome' }: { from?: ImportFrom })
       ) : sources === null ? (
         <div className="h-24 animate-pulse rounded-lg bg-sunken" />
       ) : sources.length === 0 ? (
-        <p className="text-sm text-muted">Chrome has no other bookmarks to copy.</p>
+        <p className="text-sm text-muted">{BROWSER} has no other {BOOKMARKS} to copy.</p>
       ) : (
         <>
           <p className="mb-3 text-xs text-muted">

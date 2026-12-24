@@ -12,6 +12,7 @@ import { downloadJson } from '../lib/tabs'
 import { useStackableStore } from '../store/useStackableStore'
 import { useAppearance } from '../store/useAppearance'
 import { packedSorting, usePackedGrid } from '../hooks/usePackedGrid'
+import { BROWSER } from '../lib/platform'
 
 interface Props {
   space: Space
@@ -47,7 +48,7 @@ export function SpaceView({ space }: Props) {
             <span
               data-company-hint
               className="flex shrink-0 items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 text-xs text-muted"
-              title="Your IT team sets this space through Chrome, so it can't be changed here. Your own spaces work as usual."
+              title={`Your IT team sets this space through ${BROWSER}, so it can't be changed here. Your own spaces work as usual.`}
             >
               <Lock className="h-3 w-3" />
               From your company

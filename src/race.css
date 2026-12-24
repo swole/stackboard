@@ -1,0 +1,148 @@
+/* The tab race's commentary (race.html). It keeps its own loud colours in every palette: the tab strip
+   is what people watch, and this page is on screen for a quarter of a minute. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+body {
+  /* By height too: two long titles take five or six lines, and the footer has to stay in view. */
+  --size: clamp(22px, min(7vw, 9.5vh), 104px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffcf33;
+  color: #17130a;
+  font: 800 var(--size) / 1.16 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+.road {
+  flex: none;
+  height: max(5px, calc(var(--size) * 0.16));
+  background: repeating-linear-gradient(90deg, #17130a 0 22px, transparent 22px 40px);
+  animation: road 0.5s linear infinite;
+}
+main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0.6em 0.45em;
+  overflow-wrap: anywhere;
+}
+main b {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0.1em 0;
+  padding: 0.08em 0.36em 0.15em;
+  border-radius: 0.33em;
+  background: #fff;
+  line-height: 1.02;
+}
+main img {
+  width: 0.82em;
+  height: 0.82em;
+  margin-right: 0.22em;
+  border-radius: 0.2em;
+  vertical-align: -0.08em;
+}
+main.in {
+  animation: in 0.16s ease-out;
+}
+footer {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.6em;
+  box-sizing: border-box;
+  min-height: 3em;
+  padding: 0.5em 0.65em 0.65em;
+  background: #17130a;
+  color: #ffcf33;
+  font-size: calc(var(--size) * 0.7);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+button {
+  flex: none;
+  padding: 0.35em 0.7em 0.45em;
+  border: 2px solid currentColor;
+  border-radius: 0.5em;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: max(14px, 0.6em);
+  cursor: pointer;
+}
+button:hover,
+button:focus-visible {
+  background: #ffcf33;
+  color: #17130a;
+  outline: none;
+}
+.over button:hover,
+.over button:focus-visible {
+  background: #c81e27;
+  color: #fff;
+}
+button[hidden] {
+  display: none;
+}
+#aloud {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+footer small {
+  display: block;
+  margin-bottom: 0.3em;
+  font-size: max(13px, 0.55em);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.over {
+  background: #c81e27;
+  color: #fff;
+}
+.over .road {
+  background: repeating-linear-gradient(90deg, #fff 0 22px, transparent 22px 40px);
+  animation-duration: 3s;
+}
+.over main b {
+  color: #c81e27;
+}
+.over footer {
+  background: #fff;
+  color: #c81e27;
+}
+/* A small window, most likely with the tabs down its side: stack the words next to them. */
+@media (max-width: 560px) {
+  body {
+    --size: clamp(18px, 7.3vh, 27px);
+  }
+  main {
+    max-width: 6.4em;
+    box-sizing: border-box;
+  }
+}
+@keyframes road {
+  to {
+    background-position: -40px 0;
+  }
+}
+@keyframes in {
+  from {
+    transform: translateY(14px);
+    opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .road,
+  main.in {
+    animation: none;
+  }
+}

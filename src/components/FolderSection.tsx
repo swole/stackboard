@@ -177,7 +177,12 @@ export function FolderSection({ folder, depth }: Props) {
           {folder.folders.map((f) => (
             <FolderSection key={f.id} folder={f} depth={depth + 1} />
           ))}
-          {empty && !readOnly && (
+          {folder.todoId && (
+            <p data-folder-todo className="px-2.5 py-1.5 text-xs text-muted">
+              This is a to-do list. To see its items, move this folder out of the stack, into its space, in your browser's bookmark manager.
+            </p>
+          )}
+          {empty && !folder.todoId && !readOnly && (
             <button
               onClick={() => openModal({ kind: 'bookmark-add', stackId: folder.id })}
               className="flex items-center gap-2 rounded-lg border border-dashed border-line-strong px-2.5 py-1.5 text-xs text-muted hover:border-accent-line hover:bg-accent-soft/60 hover:text-accent-text compact:py-1"

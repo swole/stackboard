@@ -24,7 +24,7 @@ import { KeepItHint } from './components/KeepItHint'
 import { RatingPrompt } from './components/RatingPrompt'
 import { Certificate } from './components/Certificate'
 import type { Bankruptcy } from './lib/stashPlan'
-import { BookmarkGhost, StackGhost } from './components/DragGhosts'
+import { BookmarkGhost, StackGhost, TodoGhost } from './components/DragGhosts'
 import { Backdrop } from './components/Backdrop'
 import { ModalHost } from './components/modals/ModalHost'
 import { useStackableStore } from './store/useStackableStore'
@@ -57,15 +57,18 @@ import { plural } from './lib/importPlan'
 import { prefs } from './lib/prefs'
 import { RATING_MILESTONE_STASHES } from './lib/onboarding'
 import { holderOf, liveTodoIds, locate, moveIndex } from './lib/folderPlan'
+import type { TodoItem } from './lib/todoPlan'
 import type { Bookmark, Space, Stack } from './lib/types'
 
 type DragItem =
   | { type: 'space'; space: Space }
   | { type: 'stack'; stack: Stack }
   | { type: 'bookmark'; bookmark: Bookmark }
+  | { type: 'todo'; stackId: string; item: TodoItem }
 
 // sp: a sidebar space row, st: a stack, bm: a link, stack-drop: a stack's list, fd: the header of
-// a folder inside a stack (0.8.0).
+// a folder inside a stack (0.8.0). A to-do item (td:<stack>:<item>) isn't here on purpose: its
+// list handles its own drops (TodoItems.tsx), and onDragEnd below ignores it.
 function parseId(id: string): { kind: 'sp' | 'st' | 'bm' | 'stack-drop' | 'fd'; rawId: string } | null {
   if (id.startsWith('sp:')) return { kind: 'sp', rawId: id.slice(3) }
   if (id.startsWith('st:')) return { kind: 'st', rawId: id.slice(3) }
@@ -74,6 +77,9 @@ function parseId(id: string): { kind: 'sp' | 'st' | 'bm' | 'stack-drop' | 'fd'; 
   if (id.startsWith('fd:')) return { kind: 'fd', rawId: id.slice(3) }
   return null
 }
+
+/** How far beside its list, in px, a dragged to-do still counts as in it. */
+const TODO_DROP_SLACK = 24
 
 // Type-aware collision detection.
 //
@@ -104,6 +110,23 @@ const collisionDetectionStrategy: CollisionDetection = (args) => {
     if (onSidebar.length > 0) return onSidebar
     const stacks = args.droppableContainers.filter((c) => String(c.id).startsWith('st:'))
     return closestCenter({ ...args, droppableContainers: stacks })
+  }
+
+  // A to-do item only ever lands among the open items of its own list. Let go over another stack,
+  // a sidebar space or anywhere beside the list, it goes back where it was: nothing there can take
+  // it. Beside is measured, since a company space's row in the sidebar is no drop target to find.
+  if (activeId.startsWith('td:')) {
+    const own = (args.active.data.current as { stackId?: string } | undefined)?.stackId
+    const list = args.droppableRects.get(`st:${own}`)
+    const x = args.pointerCoordinates?.x
+    if (list && x !== undefined && (x < list.left - TODO_DROP_SLACK || x > list.right + TODO_DROP_SLACK)) return []
+    const elsewhere = args.droppableContainers.filter((c) => {
+      const id = String(c.id)
+      return id.startsWith('sp:') || (id.startsWith('st:') && id !== `st:${own}`)
+    })
+    if (pointerWithin({ ...args, droppableContainers: elsewhere }).length > 0) return []
+    const items = args.droppableContainers.filter((c) => String(c.id).startsWith(`td:${own}:`))
+    return closestCenter({ ...args, droppableContainers: items })
   }
 
   // A link let go over a folder's header goes into that folder, last, so a folded folder still
@@ -431,6 +454,7 @@ export default function App() {
         )}
         <DragOverlay dropAnimation={dropAnimation}>
           {dragging?.type === 'bookmark' && <BookmarkGhost bookmark={dragging.bookmark} />}
+          {dragging?.type === 'todo' && <TodoGhost item={dragging.item} />}
           {dragging?.type === 'stack' && <StackGhost stack={dragging.stack} />}
           {dragging?.type === 'space' && (
             <div

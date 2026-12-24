@@ -1,6 +1,6 @@
 import { IS_EXTENSION, exportBackup } from './bookmarks'
 import { countBackup, dayKey, isEmptyBoard } from './snapshotPlan'
-import { backupFileName, backupsToPrune } from './backupPlan'
+import { backupFileName, backupsToPrune, parseBackupId } from './backupPlan'
 import { readCompany } from './company'
 
 // Back up to a folder (Pro, 0.9.0) on this computer: the folder the person picked, remembered in
@@ -104,6 +104,17 @@ export async function readLast(): Promise<{ day: string; at: number; folder: str
   return l && typeof l.day === 'string' && typeof l.at === 'number' ? { day: l.day, at: l.at, folder: String(l.folder ?? '') } : null
 }
 
+/** local: the four characters that tell this browser's files from another computer's in the same folder. */
+const BACKUP_ID = 'backupId'
+
+async function backupId(): Promise<string> {
+  const kept = parseBackupId((await chrome.storage.local.get(BACKUP_ID))[BACKUP_ID])
+  if (kept) return kept
+  const id = [...crypto.getRandomValues(new Uint8Array(4))].map((n) => (n % 36).toString(36)).join('')
+  await chrome.storage.local.set({ [BACKUP_ID]: id })
+  return id
+}
+
 /**
  * Writes today's file (replacing one from earlier today), then drops our files past the newest 30.
  * An empty board is never written, as with snapshots, so a wiped board can't push the good days out.
@@ -111,13 +122,14 @@ export async function readLast(): Promise<{ day: string; at: number; folder: str
 async function writeBackup(dir: BackupDir, day: string): Promise<boolean> {
   const backup = await exportBackup()
   if (isEmptyBoard(countBackup(backup))) return false
-  const file = await dir.getFileHandle(backupFileName(day), { create: true })
+  const id = await backupId()
+  const file = await dir.getFileHandle(backupFileName(day, id), { create: true })
   const out = await file.createWritable()
   await out.write(JSON.stringify(backup, null, 2))
   await out.close()
   const names: string[] = []
   for await (const name of dir.keys()) names.push(name)
-  for (const name of backupsToPrune(names)) await dir.removeEntry(name).catch(() => {})
+  for (const name of backupsToPrune(names, id)) await dir.removeEntry(name).catch(() => {})
   await chrome.storage.local.set({ [BACKUP_LAST]: { day, at: Date.now(), folder: dir.name } })
   return true
 }

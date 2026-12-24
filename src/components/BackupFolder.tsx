@@ -13,6 +13,7 @@ import {
 } from '../lib/backupFolder'
 import { lastBackupText } from '../lib/backupPlan'
 import { dayKey } from '../lib/snapshotPlan'
+import { BROWSER } from '../lib/platform'
 import { useStackableStore } from '../store/useStackableStore'
 
 type State =
@@ -107,7 +108,7 @@ export function BackupFolder() {
               </>
             ) : (
               <>
-                Chrome needs your OK to keep saving to <span data-backup-name className="font-medium text-fg">{state.dir.name}</span>. If it
+                {BROWSER} needs your OK to keep saving to <span data-backup-name className="font-medium text-fg">{state.dir.name}</span>. If it
                 offers Allow on every visit, pick that and it won't ask again.
               </>
             )}
